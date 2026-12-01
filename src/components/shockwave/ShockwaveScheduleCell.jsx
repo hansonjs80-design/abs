@@ -269,7 +269,7 @@ const MemoizedCell = memo(({
 
   if (isTreatmentCompleteBg(cellData?.bg_color)) cls += ' preserve';
   if (isTreatmentCancelBg(cellData?.bg_color)) cls += ' cancelled';
-  if (has4060Pattern(content)) cls += ' color-4060';
+  if (!cellPrescription && has4060Pattern(content)) cls += ' color-4060';
   if (hasCellMemo) cls += ' has-memo';
   if (reservationGroup?.mode === 'same') cls += ' same-reservation-group';
   if (isSelected) cls += ' selected';

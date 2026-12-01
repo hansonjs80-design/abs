@@ -47,6 +47,7 @@ import {
   shouldPrepareStatsSecondarySections,
 } from '../../lib/statsSectionLoadingUtils';
 import { isShinjangSprayPrescription } from '../../lib/shinjangSprayStatsUtils';
+import { getScheduleItemTreatmentGroup } from '../../lib/prescriptionScheduleSettings';
 
 class ShockwaveStatsErrorBoundary extends React.Component {
   constructor(props) {
@@ -173,9 +174,24 @@ export default function ShockwaveStatsView({
   const fetchIdRef = useRef(0);
   const recentFetchIdRef = useRef(0);
   const safeLogs = useMemo(() => (Array.isArray(logs) ? logs.filter(Boolean) : []), [logs]);
+  const isManualTherapyShockwaveLog = useCallback((log) => {
+    const prescription = String(log?.prescription || '').trim();
+    if (!prescription) return false;
+    const dateParts = String(log?.date || '').split('-');
+    const rowYear = Number(dateParts[0]) || currentYear;
+    const rowMonth = Number(dateParts[1]) || currentMonth;
+    return getScheduleItemTreatmentGroup(
+      { prescription },
+      shockwaveSettings,
+      rowYear,
+      rowMonth
+    ) === 'manual_therapy';
+  }, [currentMonth, currentYear, shockwaveSettings]);
   const visibleShockwaveLogs = useMemo(
-    () => safeLogs.filter((log) => !isShinjangSprayPrescription(log?.prescription)),
-    [safeLogs]
+    () => safeLogs.filter(
+      (log) => !isShinjangSprayPrescription(log?.prescription) && !isManualTherapyShockwaveLog(log)
+    ),
+    [isManualTherapyShockwaveLog, safeLogs]
   );
   const newPatientVisitLogs = useMemo(() => {
     const patientKey = (row) => String(row.chart_number || '').trim() || String(row.patient_name || '').replace(/\*/g, '').trim();
@@ -185,9 +201,9 @@ export default function ShockwaveStatsView({
   const visitCountDisplay = useShockwaveVisitDisplay(newPatientVisitLogs, shockwaveSettings, currentYear, currentMonth, activeSection === 'new-patients');
   const visibleRecentLogs = useMemo(
     () => (Array.isArray(recentLogs) ? recentLogs : []).filter(
-      (log) => !isShinjangSprayPrescription(log?.prescription)
+      (log) => !isShinjangSprayPrescription(log?.prescription) && !isManualTherapyShockwaveLog(log)
     ),
-    [recentLogs]
+    [isManualTherapyShockwaveLog, recentLogs]
   );
   const markCurrentLogsReady = useCallback(() => {
     const monthKey = `${currentYear}-${currentMonth}`;
@@ -278,8 +294,12 @@ export default function ShockwaveStatsView({
       time_label_interval_minutes: shockwaveSettings?.time_label_interval_minutes,
       day_overrides: shockwaveSettings?.day_overrides,
       date_overrides: shockwaveSettings?.date_overrides,
+      prescription_classification: buildPrescriptionClassificationSignature(
+        shockwaveSettings,
+        [{ year: currentYear, month: currentMonth }]
+      ),
     }),
-    [shockwaveSettings]
+    [currentMonth, currentYear, shockwaveSettings]
   );
   const currentRosterSyncSignature = useMemo(() => {
     const baseSig = safeTherapists

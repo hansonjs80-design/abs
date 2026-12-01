@@ -35,7 +35,7 @@ function parseSchedulerCellKey(value) {
   };
 }
 
-function getManualSchedulerPrescription(cell, settings, year, month) {
+export function getManualSchedulerPrescription(cell, settings, year, month) {
   const config = getPrescriptionScheduleSettings(settings, year, month);
   const manualPrescriptions = config.schedulerPrescriptions?.manualTherapy || [];
   const prescriptionByKey = new Map(
@@ -55,11 +55,23 @@ function getManualSchedulerPrescription(cell, settings, year, month) {
       .filter(([, doseTag]) => doseTag)
   );
   const contentDoseTag = getConfiguredDoseTagFromContent(cell?.content, manualDoseTags);
-  if (!contentDoseTag) return '';
+  if (contentDoseTag) {
+    return Object.entries(manualDoseTags).find(([, doseTag]) => (
+      String(doseTag || '').toLowerCase() === String(contentDoseTag).toLowerCase()
+    ))?.[0] || '';
+  }
 
-  return Object.entries(manualDoseTags).find(([, doseTag]) => (
-    String(doseTag || '').toLowerCase() === String(contentDoseTag).toLowerCase()
-  ))?.[0] || '';
+  const rawContent = String(cell?.content || '').trim();
+  const legacyDigitsMatch = rawContent.match(/[가-힣a-zA-Z]\s*(\d{2,3})\s*(?:\([^)]*\)|\*)?\s*$/u);
+  const legacyDigits = legacyDigitsMatch?.[1] || '';
+  if (legacyDigits) {
+    return manualPrescriptions.find((prescription) => (
+      normalizePrescriptionGroupKey(prescription) === normalizePrescriptionGroupKey(`${legacyDigits}분`)
+      || (prescription.includes('도수') && prescription.includes(legacyDigits))
+    )) || '';
+  }
+
+  return '';
 }
 
 function parseManualSchedulerContent(cell, prescriptions = [], options = {}) {
@@ -157,8 +169,15 @@ export function normalizeManualTherapyLogRow(row, prescriptions = []) {
   const cleanName = nameWithoutStar.slice(0, -matchedDoseTag.length).trim();
   if (!cleanName) return row;
 
-  const inferredPrescription = `${matchedDoseTag}분`;
-  const hasMatchingPrescription = normalizePrescriptionKey(row.prescription) === normalizePrescriptionKey(inferredPrescription);
+  const configuredMatchingPrescription = (Array.isArray(prescriptions) ? prescriptions : []).find(
+    (prescription) => (
+      normalizePrescriptionKey(prescription) === normalizePrescriptionKey(`${matchedDoseTag}분`)
+      || (String(prescription || '').includes('도수') && String(prescription || '').includes(matchedDoseTag))
+    )
+  );
+  const inferredPrescription = configuredMatchingPrescription || `${matchedDoseTag}분`;
+  const hasMatchingPrescription = normalizePrescriptionKey(row.prescription) === normalizePrescriptionKey(inferredPrescription)
+    || normalizePrescriptionKey(row.prescription) === normalizePrescriptionKey(`${matchedDoseTag}분`);
 
   return {
     ...row,
@@ -173,6 +192,7 @@ export function normalizeManualTherapyLogRows(rows, prescriptions = [], options 
   const year = Number(options?.year);
   const month = Number(options?.month);
   const scheduleAuthoritative = options?.scheduleAuthoritative === true;
+  const allowShinjangSpray = options?.allowShinjangSpray === true;
 
   return (Array.isArray(rows) ? rows : []).map((row) => {
     const keyInfo = parseSchedulerCellKey(row?.scheduler_cell_key);
@@ -199,7 +219,11 @@ export function normalizeManualTherapyLogRows(rows, prescriptions = [], options 
         return null;
       }
     }
-    if (scheduleCell && scheduleTreatmentGroup === 'shockwave') return null;
+    if (scheduleCell && scheduleTreatmentGroup && scheduleTreatmentGroup !== 'manual_therapy') {
+      if (!allowShinjangSpray || scheduleTreatmentGroup !== 'shinjang_spray' || isScheduleBackedRow) {
+        return null;
+      }
+    }
 
     const scheduleOverride = scheduleCell
       ? parseManualSchedulerContent(scheduleCell, prescriptions, {

@@ -823,6 +823,7 @@ export default function CombinedStatsPage() {
                 month: target.month,
                 settings,
                 scheduleAuthoritative: isCurrentMonth,
+                allowShinjangSpray: true,
               }
             )
           : [];

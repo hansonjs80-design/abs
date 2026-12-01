@@ -792,6 +792,18 @@ export default function ShockwaveView({
     prescriptionPatchKeyRef.current = patchKey; // 패치 시도 표시 (초기 빈 배열일 때도 즉시 기록하여 첫 셀 입력 시 오작동 방지)
     if (!memos || Object.keys(memos).length === 0) return;
 
+    const explicitPrescriptionsByPatient = new Map();
+    Object.values(memos).forEach((entry) => {
+      const explicitPres = String(entry?.prescription || '').trim();
+      if (!explicitPres || !entry?.content) return;
+      const patient = getInsurancePatient({ content: entry.content });
+      const identityKey = patient.chart ? `chart:${patient.chart}` : (patient.name ? `name:${patient.name}` : '');
+      if (!identityKey) return;
+      const list = explicitPrescriptionsByPatient.get(identityKey) || [];
+      if (!list.includes(explicitPres)) list.push(explicitPres);
+      explicitPrescriptionsByPatient.set(identityKey, list);
+    });
+
     const fixEntries = [];
     Object.entries(memos).forEach(([key, memo]) => {
       const content = String(memo?.content || '').trim();
@@ -799,8 +811,17 @@ export default function ShockwaveView({
       const mergeSpan = memo?.merge_span || { rowSpan: 1, colSpan: 1, mergedInto: null };
       if (mergeSpan.mergedInto) return;
 
+      const patient = getInsurancePatient({ content });
+      const preferredPrescriptions = [
+        ...(patient.chart ? (explicitPrescriptionsByPatient.get(`chart:${patient.chart}`) || []) : []),
+        ...(patient.name ? (explicitPrescriptionsByPatient.get(`name:${patient.name}`) || []) : []),
+      ];
       const { content: normalizedContent, prescription: targetPres } = resolveLoadedSchedulePrescription(
-        memo, settings, currentYear, currentMonth
+        memo,
+        settings,
+        currentYear,
+        currentMonth,
+        { preferredPrescriptions }
       );
 
       const expectedPrescriptionRowSpan = targetPres
@@ -1621,21 +1642,33 @@ export default function ShockwaveView({
 
     // 이름에 도수치료 숫자 패턴이 있으면 해당 처방을 자동 설정 (처방 강제지정이 없을 때만)
     if (forcedPrescription === undefined) {
-      const configuredDosePrescription = getPrescriptionFromConfiguredDoseTag(settings, currentYear, currentMonth, newContent);
+      const preferredDosePrescriptions = [newPrescription, oldPrescription].filter(Boolean);
+      const configuredDosePrescription = getPrescriptionFromConfiguredDoseTag(
+        settings,
+        currentYear,
+        currentMonth,
+        newContent,
+        { preferredPrescriptions: preferredDosePrescriptions }
+      );
       const legacyDosePrescription = get4060PrescriptionFromContent(newContent);
       const activeLegacyDosePrescription = legacyDosePrescription &&
         prescriptionScheduleSettings.schedulerPrescriptions.all.includes(legacyDosePrescription)
         ? legacyDosePrescription
         : '';
       const userTypedDoseTag = Boolean(
-        getPrescriptionFromConfiguredDoseTag(settings, currentYear, currentMonth, immediateContent) ||
+        getPrescriptionFromConfiguredDoseTag(
+          settings,
+          currentYear,
+          currentMonth,
+          immediateContent,
+          { preferredPrescriptions: preferredDosePrescriptions }
+        ) ||
         get4060PrescriptionFromContent(immediateContent)
       );
-      const autoDosePrescription = configuredDosePrescription || (
-        (!hasPrescriptionResult || !newPrescription || userTypedDoseTag)
-          ? activeLegacyDosePrescription
-          : ''
-      );
+      const shouldPreferDoseTagPrescription = !hasPrescriptionResult || !newPrescription || userTypedDoseTag;
+      const autoDosePrescription = shouldPreferDoseTagPrescription
+        ? (configuredDosePrescription || activeLegacyDosePrescription)
+        : '';
       if (autoDosePrescription) {
         newPrescription = autoDosePrescription;
       } else if (

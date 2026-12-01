@@ -18,6 +18,7 @@ import {
 import {
   getPrescriptionScheduleSettings,
   isInactiveLegacyManualDoseScheduleItem,
+  normalizePrescriptionGroupKey,
 } from '../lib/prescriptionScheduleSettings';
 import {
   applyScheduleDeviceSettings,
@@ -1962,31 +1963,21 @@ export function ScheduleProvider({ children }) {
         try {
           const oldSettings = currentSettings;
           if (oldSettings) {
+            const oldScheduleConfig = getPrescriptionScheduleSettings(oldSettings, activeYear, activeMonth);
+            const newScheduleConfig = getPrescriptionScheduleSettings(newSettings, activeYear, activeMonth);
             const tagMappings = [];
+            const nextPrescriptionsAll = newScheduleConfig.schedulerPrescriptions?.all || [];
+            const activeRemainingTagSet = new Set(
+              Object.values(newScheduleConfig.doseTags || {})
+                .map((tag) => String(tag || '').trim().toUpperCase())
+                .filter(Boolean)
+            );
 
-            // 도수치료 처방 태그 비교
-            const oldMTTags = oldSettings.manual_therapy_dose_tags || {};
-            const newMTTags = newSettings.manual_therapy_dose_tags || {};
-            const mtPrescriptions = newSettings.manual_therapy_prescriptions || [];
-            
-            mtPrescriptions.forEach(p => {
-              const oldT = oldMTTags[p];
-              const newT = newMTTags[p];
+            nextPrescriptionsAll.forEach((prescription) => {
+              const oldT = oldScheduleConfig.doseTags?.[prescription];
+              const newT = newScheduleConfig.doseTags?.[prescription];
               if (oldT && newT && oldT !== newT) {
-                tagMappings.push({ oldTag: oldT, newTag: newT });
-              }
-            });
-
-            // 충격파 처방 태그 비교
-            const oldSWTags = oldSettings.dose_tags || {};
-            const newSWTags = newSettings.dose_tags || {};
-            const swPrescriptions = newSettings.prescriptions || [];
-
-            swPrescriptions.forEach(p => {
-              const oldT = oldSWTags[p];
-              const newT = newSWTags[p];
-              if (oldT && newT && oldT !== newT) {
-                tagMappings.push({ oldTag: oldT, newTag: newT });
+                tagMappings.push({ prescription, oldTag: oldT, newTag: newT });
               }
             });
 
@@ -2003,8 +1994,15 @@ export function ScheduleProvider({ children }) {
                 for (const s of schedules) {
                   let contentChanged = false;
                   let nextContent = s.content || '';
+                  const rowPrescriptionKey = normalizePrescriptionGroupKey(s.prescription);
 
                   for (const mapping of tagMappings) {
+                    const mappingPrescriptionKey = normalizePrescriptionGroupKey(mapping.prescription);
+                    if (rowPrescriptionKey) {
+                      if (rowPrescriptionKey !== mappingPrescriptionKey) continue;
+                    } else if (activeRemainingTagSet.has(String(mapping.oldTag || '').trim().toUpperCase())) {
+                      continue;
+                    }
                     const escapedOld = mapping.oldTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                     const regex = new RegExp(`([^/\\d\\s]+)${escapedOld}(\\s*\\(-?\\d*\\)|\\s*\\*)?$`, 'u');
                     if (regex.test(nextContent)) {
@@ -2016,10 +2014,7 @@ export function ScheduleProvider({ children }) {
                   if (contentChanged) {
                     let targetRowSpan = 1;
                     const slotMinutes = newSettings.interval_minutes || 10;
-                    const isMT = s.prescription && (newSettings.manual_therapy_prescriptions || []).includes(s.prescription);
-                    const duration = isMT 
-                      ? (newSettings.manual_therapy_duration_minutes?.[s.prescription] || 0)
-                      : (newSettings.duration_minutes?.[s.prescription] || 0);
+                    const duration = Number(newScheduleConfig.durationMinutesMap?.[s.prescription]) || 0;
 
                     if (duration > 0) {
                       targetRowSpan = Math.ceil(duration / slotMinutes);

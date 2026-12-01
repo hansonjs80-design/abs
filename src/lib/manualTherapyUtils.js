@@ -3,6 +3,7 @@ import { generateShockwaveCalendar, getTodayKST } from './calendarUtils.js';
 import { normalizeNameForMatch } from './nameMatchUtils.js';
 import { TREATMENT_COMPLETE_BG } from './schedulerUtils.js';
 import { parseConfiguredManualTherapyEntry } from './manualTherapyEntryUtils.js';
+import { getManualSchedulerPrescription } from './manualTherapyLogUtils.js';
 import {
   getConfiguredDoseTag,
   getScheduleItemTreatmentGroup,
@@ -264,9 +265,11 @@ async function runTodayManualTherapyScheduleToStatsSync({
     if (getScheduleItemTreatmentGroup(cell, settings, year, month) !== 'manual_therapy') return;
 
     const therapistName = resolveManualTherapistName(c, dayInfo.day, therapists, monthlyTherapists);
+    const resolvedManualPrescription = cell?.prescription
+      || getManualSchedulerPrescription(cell, settings, year, month);
     const parsed = parseManualTherapyEntry(cell?.content, therapists, therapistName, {
-      prescription: cell?.prescription,
-      doseTag: getConfiguredDoseTag(settings, year, month, cell?.prescription),
+      prescription: resolvedManualPrescription,
+      doseTag: getConfiguredDoseTag(settings, year, month, resolvedManualPrescription),
     });
     if (!parsed) return;
 
@@ -493,9 +496,11 @@ export function collectCompletedManualScheduleRowsForMonth({
     if (getScheduleItemTreatmentGroup(cell, settings, year, month) !== 'manual_therapy') return;
 
     const therapistName = resolveManualTherapistName(c, dayInfo.day, therapists, monthlyTherapists);
+    const resolvedManualPrescription = cell?.prescription
+      || getManualSchedulerPrescription(cell, settings, year, month);
     const parsed = parseManualTherapyEntry(cell?.content, therapists, therapistName, {
-      prescription: cell?.prescription,
-      doseTag: getConfiguredDoseTag(settings, year, month, cell?.prescription),
+      prescription: resolvedManualPrescription,
+      doseTag: getConfiguredDoseTag(settings, year, month, resolvedManualPrescription),
     });
     if (!parsed) return;
 
@@ -576,9 +581,11 @@ export async function syncMonthManualTherapyScheduleToStats({
       if (getScheduleItemTreatmentGroup(cell, settings, year, month) !== 'manual_therapy') return;
 
       const therapistName = resolveManualTherapistName(c, dayInfo.day, therapists, monthlyTherapists);
+      const resolvedManualPrescription = cell?.prescription
+        || getManualSchedulerPrescription(cell, settings, year, month);
       const parsed = parseManualTherapyEntry(cell?.content, therapists, therapistName, {
-        prescription: cell?.prescription,
-        doseTag: getConfiguredDoseTag(settings, year, month, cell?.prescription),
+        prescription: resolvedManualPrescription,
+        doseTag: getConfiguredDoseTag(settings, year, month, resolvedManualPrescription),
       });
       if (!parsed) return;
 
@@ -733,9 +740,11 @@ export async function syncMonthManualTherapyScheduleToStats({
     if (getScheduleItemTreatmentGroup(cell, settings, year, month) !== 'manual_therapy') return;
 
     const therapistName = resolveManualTherapistName(c, dayInfo.day, therapists, monthlyTherapists);
+    const resolvedManualPrescription = cell?.prescription
+      || getManualSchedulerPrescription(cell, settings, year, month);
     const parsed = parseManualTherapyEntry(cell?.content, therapists, therapistName, {
-      prescription: cell?.prescription,
-      doseTag: getConfiguredDoseTag(settings, year, month, cell?.prescription),
+      prescription: resolvedManualPrescription,
+      doseTag: getConfiguredDoseTag(settings, year, month, resolvedManualPrescription),
     });
     if (!parsed) return;
 

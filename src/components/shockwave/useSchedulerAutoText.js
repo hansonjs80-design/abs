@@ -4,19 +4,22 @@ import { normalizeNameForMatch } from '../../lib/memoParser';
 import { incrementSessionCount } from '../../lib/scheduleVisitCountUtils';
 import { supabase } from '../../lib/supabaseClient';
 import {
+  applyDoseTagToContent,
   applyPrescriptionDoseTagToContent,
   get4060PrescriptionFromContent,
   getActionDoseTagFromPrescription,
   has4060Pattern,
   normalizeConfiguredDoseTagInContent,
+  normalizeDoseTagInput,
   normalize4060StarOrder,
   strip4060FromContent,
   getConfiguredDoseTagFromContent,
   stripDoseTagFromContent,
 } from '../../lib/schedulerContentFormat';
 import {
-  getPrescriptionFromConfiguredDoseTag,
+  getMatchingPrescriptionsForConfiguredDoseTag,
   getPrescriptionScheduleSettings,
+  resolveSharedDoseTagPrescription,
 } from '../../lib/prescriptionScheduleSettings';
 import {
   buildScheduleRowsBySchedulerCellKey,
@@ -123,15 +126,42 @@ export default function useSchedulerAutoText({
     return true;
   }, []);
 
-  const pickManualOptionForDosePrescription = useCallback((options, prescription) => {
-    if (!Array.isArray(options) || options.length === 0) return null;
-    const doseTag = getManualDoseTag(prescription);
-    if (!doseTag) return null;
+  const pickOptionForDosePrescriptions = useCallback((optionsList, targetPrescriptions) => {
+    if (!Array.isArray(optionsList) || optionsList.length === 0) return null;
+    const targets = (Array.isArray(targetPrescriptions) ? targetPrescriptions : [targetPrescriptions])
+      .map((item) => String(item || '').trim())
+      .filter(Boolean);
+    if (targets.length === 0) return null;
 
-    return options.find((option) => (
-      option?.type === 'manual' &&
-      (String(option.doseTag || '') === doseTag || getManualDoseTag(option.prescription) === doseTag)
-    )) || options.find((option) => option?.type === 'manual') || null;
+    const latestMatch = optionsList.find((option) => Boolean(
+      resolveSharedDoseTagPrescription(
+        targets,
+        [option?.latestPrescription || option?.prescription],
+        { allowAmbiguousFallback: false }
+      )
+    ));
+    if (latestMatch) return latestMatch;
+
+    const historyMatch = optionsList.find((option) => Boolean(
+      resolveSharedDoseTagPrescription(
+        targets,
+        option?.prescriptions || [],
+        { allowAmbiguousFallback: false }
+      )
+    ));
+    if (historyMatch) return historyMatch;
+
+    if (targets.length === 1) {
+      const doseTag = getManualDoseTag(targets[0]);
+      if (doseTag) {
+        return optionsList.find((option) => (
+          option?.type === 'manual' &&
+          (String(option.doseTag || '') === doseTag || getManualDoseTag(option.prescription) === doseTag)
+        )) || optionsList.find((option) => option?.type === 'manual') || null;
+      }
+    }
+
+    return null;
   }, []);
 
   const showAutoFillDialog = useCallback((dialogData) => {
@@ -419,19 +449,76 @@ export default function useSchedulerAutoText({
       return has4060Pattern(text) || getConfiguredDoseTagFromContent(text, config.doseTags) !== '';
     };
 
+    const manualPrescriptionSet = new Set(
+      manualTherapyPrescriptions
+        .map((prescription) => String(prescription || '').trim())
+        .filter(Boolean)
+    );
+    const nonManualPrescriptionSet = new Set(
+      [
+        ...(Array.isArray(config?.schedulerPrescriptions?.shockwave) ? config.schedulerPrescriptions.shockwave : []),
+        ...(Array.isArray(config?.schedulerPrescriptions?.shinjangSpray) ? config.schedulerPrescriptions.shinjangSpray : []),
+      ]
+        .map((prescription) => String(prescription || '').trim())
+        .filter(Boolean)
+    );
+    const getEffectiveDoseTagForPrescription = (prescription, isManual = false) => {
+      const value = String(prescription || '').trim();
+      if (!value) return '';
+      if (Object.prototype.hasOwnProperty.call(config.doseTags || {}, value)) {
+        return normalizeDoseTagInput(config.doseTags[value] || '');
+      }
+      if (isManual || manualPrescriptionSet.has(value)) {
+        return getActionDoseTagFromPrescription(value, config.doseTags);
+      }
+      return '';
+    };
+    const stripConfiguredOrLegacyDoseTag = (text) => {
+      const existingConfiguredTag = getConfiguredDoseTagFromContent(text, config.doseTags);
+      const withoutConfiguredTag = existingConfiguredTag
+        ? stripDoseTagFromContent(text, existingConfiguredTag)
+        : text;
+      return strip4060FromContent(withoutConfiguredTag);
+    };
+    const collectPreferredPrescriptionsFromOptions = (...optionGroups) => {
+      const ordered = [];
+      const seen = new Set();
+      const push = (value) => {
+        const clean = String(value || '').trim();
+        if (!clean || seen.has(clean)) return;
+        seen.add(clean);
+        ordered.push(clean);
+      };
+      optionGroups.forEach((group) => {
+        (Array.isArray(group) ? group : []).forEach((option) => {
+          push(option?.latestPrescription || option?.prescription);
+        });
+      });
+      optionGroups.forEach((group) => {
+        (Array.isArray(group) ? group : []).forEach((option) => {
+          (Array.isArray(option?.prescriptions) ? option.prescriptions : []).forEach(push);
+        });
+      });
+      return ordered;
+    };
+
+    let matchingInputDosePrescriptions = [];
     let initialPrescription = undefined;
     if (hasDoseTagPattern(rawNameForMatching)) {
       rawNameForMatching = normalize4060StarOrder(rawNameForMatching);
       rawName = withInlineNote(rawNameForMatching);
-      const configuredDosePrescription = getPrescriptionFromConfiguredDoseTag(settings, parsedYear, parsedMonth, rawNameForMatching);
+      const configuredDoseMatches = getMatchingPrescriptionsForConfiguredDoseTag(
+        settings,
+        parsedYear,
+        parsedMonth,
+        rawNameForMatching
+      );
       const legacyDosePrescription = get4060PrescriptionFromContent(rawNameForMatching);
-      initialPrescription = configuredDosePrescription
-        || (configuredPrescriptionSet.has(legacyDosePrescription) ? legacyDosePrescription : '')
-        || undefined;
+      matchingInputDosePrescriptions = configuredDoseMatches.length > 0
+        ? configuredDoseMatches
+        : (configuredPrescriptionSet.has(legacyDosePrescription) ? [legacyDosePrescription] : []);
+      initialPrescription = matchingInputDosePrescriptions[0] || undefined;
     }
-    const taggedManualPrescription = initialPrescription && getManualDoseTag(initialPrescription)
-      ? initialPrescription
-      : '';
 
     let manualSession = null;
     const inputParenMatch = rawNameForMatching.match(/\((\d+)\)$/);
@@ -488,7 +575,13 @@ export default function useSchedulerAutoText({
     const applySchedulerOption = async () => {
       if (schedulerOptions.length === 0) return null;
       const sortedSchedulerOptions = sortAutoFillOptions(schedulerOptions);
-      const selected = pickManualOptionForDosePrescription(sortedSchedulerOptions, taggedManualPrescription)
+      const resolvedSchedulerInputPrescription = matchingInputDosePrescriptions.length > 0
+        ? (resolveSharedDoseTagPrescription(
+            matchingInputDosePrescriptions,
+            collectPreferredPrescriptionsFromOptions(sortedSchedulerOptions)
+          ) || initialPrescription)
+        : initialPrescription;
+      const selected = pickOptionForDosePrescriptions(sortedSchedulerOptions, matchingInputDosePrescriptions)
         || sortedSchedulerOptions[0];
       if (!selected) return { text: withInlineNote(rawNameForMatching) };
 
@@ -496,34 +589,36 @@ export default function useSchedulerAutoText({
       const baseMerge = searchChart ? (selected.mergeSpan || clearPatientMergeSpan()) : selected.mergeSpan;
       const finalMergeSpan = buildMergeSpanWithBodyPartOptions(baseMerge, selected.bodyParts);
 
-      if (inputHasDoseTag) {
+      if (inputHasDoseTag && rawNameForMatching.includes('/')) {
         return {
           text: withInlineNote(rawNameForMatching),
-          prescription: firstConfiguredPrescription(taggedManualPrescription, initialPrescription) || undefined,
+          prescription: firstConfiguredPrescription(resolvedSchedulerInputPrescription) || undefined,
           bodyPart: selected.latestBodyPart || '',
           mergeSpan: finalMergeSpan,
         };
       }
 
-      const autoPrescription = (taggedManualPrescription || initialPrescription !== undefined)
-        ? firstConfiguredPrescription(taggedManualPrescription, initialPrescription)
+      const autoPrescription = resolvedSchedulerInputPrescription !== undefined
+        ? firstConfiguredPrescription(resolvedSchedulerInputPrescription)
         : (hasDoseTagPattern(selected.nextText)
           ? (normalizeImportedPrescription(selected.latestPrescription || selected.prescription, { allowManualAlias: true }) || undefined)
           : (searchChart
             ? normalizeImportedPrescription(selected.latestPrescription || selected.prescription, { allowManualAlias: true })
             : (normalizeImportedPrescription(selected.latestPrescription || selected.prescription, { allowManualAlias: true }) || undefined)));
-      const selectedPrescription = selected.latestPrescription || selected.prescription || '';
-      const normalizedManualPrescription = normalizeSelectedPrescription(selectedPrescription, 'manual');
-      const selectedTextWithConfiguredTag = normalizedManualPrescription
-        ? applyPrescriptionDoseTagToContent(selected.nextText, normalizedManualPrescription, config.doseTags)
+      const selectedPrescription = resolvedSchedulerInputPrescription || selected.latestPrescription || selected.prescription || '';
+      const normalizedAnyPrescription = normalizeImportedPrescription(selectedPrescription, {
+        allowManualAlias: true,
+      });
+      const selectedTextWithConfiguredTag = normalizedAnyPrescription
+        ? applyPrescriptionDoseTagToContent(selected.nextText, normalizedAnyPrescription, config.doseTags)
         : selected.nextText;
-      const selectedHasManualDose = hasDoseTagPattern(selected.nextText)
+      const selectedHasManualDose = manualPrescriptionSet.has(normalizedAnyPrescription)
         || Boolean(normalizeManualTherapyPrescriptionAlias(selectedPrescription, manualTherapyPrescriptions));
       const shouldOmitSelectedPrescription = !isConfiguredPrescription(selectedPrescription, {
         allowManualAlias: selectedHasManualDose,
       });
       const selectedText = shouldOmitSelectedPrescription
-        ? normalizeSchedulerVisitSuffix(`${selected.chartNumber}/${strip4060FromContent(selected.namePart)}(1)`)
+        ? normalizeSchedulerVisitSuffix(`${selected.chartNumber}/${stripConfiguredOrLegacyDoseTag(selected.namePart)}(1)`)
         : selectedTextWithConfiguredTag;
 
       return {
@@ -534,17 +629,27 @@ export default function useSchedulerAutoText({
       };
     };
 
-    const manualPrescriptionSet = new Set(
-      manualTherapyPrescriptions
-        .map((prescription) => String(prescription || '').trim())
-        .filter(Boolean)
-    );
     const isManualTherapyRecord = (record, content = '') => {
       const prescription = String(record?.prescription || '').trim();
       const patientName = String(record?.patient_name || '').trim();
-      if (manualPrescriptionSet.has(prescription)) return true;
-      if (normalizeManualTherapyPrescriptionAlias(prescription, manualTherapyPrescriptions)) return true;
-      if (/^(40|60)분$/u.test(prescription)) return true;
+      if (prescription) {
+        if (manualPrescriptionSet.has(prescription)) return true;
+        if (normalizeManualTherapyPrescriptionAlias(prescription, manualTherapyPrescriptions)) return true;
+        if (nonManualPrescriptionSet.has(prescription) || prescription.includes('신장분사')) return false;
+        if (/^(40|60)분$/u.test(prescription)) return true;
+        return false;
+      }
+
+      const tagSource = content || patientName;
+      const matchingTagPrescriptions = getMatchingPrescriptionsForConfiguredDoseTag(
+        settings,
+        parsedYear,
+        parsedMonth,
+        tagSource
+      );
+      if (matchingTagPrescriptions.length > 0) {
+        return matchingTagPrescriptions.every((candidate) => manualPrescriptionSet.has(candidate));
+      }
       return has4060Pattern(content) || has4060Pattern(patientName);
     };
     const buildKeepSchedulerLinkedLog = (scheduleRows) => {
@@ -769,9 +874,10 @@ export default function useSchedulerAutoText({
       const normalizedItemPrescriptionForTag = item.type === 'manual'
         ? normalizeSelectedPrescription(itemPrescriptionForMeta, item.type) || itemPrescriptionForMeta
         : itemPrescriptionForMeta;
-      const doseTag = item.type === 'manual'
-        ? getActionDoseTagFromPrescription(normalizedItemPrescriptionForTag, config.doseTags)
-        : '';
+      const doseTag = getEffectiveDoseTagForPrescription(
+        normalizedItemPrescriptionForTag,
+        item.type === 'manual'
+      );
       const candidateKey = chartNumber ? `${chartNumber}__${item.type}` : `${normalizeNameForMatch(item.patient_name)}__${item.type}`;
       if (!candidateMap.has(candidateKey)) {
         candidateMap.set(candidateKey, {
@@ -882,28 +988,25 @@ export default function useSchedulerAutoText({
         nextVisit = manualSession;
       }
 
-      const itemPrescription = getHistoryPrescription(item);
-      const isCurrentPrescription = isConfiguredPrescription(itemPrescription, {
+      const latestPrescription = getHistoryPrescription(item)
+        || candidate.latestNonEmptyPrescription
+        || '';
+      const isCurrentPrescription = isConfiguredPrescription(latestPrescription, {
         allowManualAlias: item.type === 'manual',
       });
       const cleanPatientName = String(item.patient_name).replace(/\*/g, '').trim();
+      const baseCleanPatientName = stripConfiguredOrLegacyDoseTag(cleanPatientName);
       const normalizedItemPrescription = item.type === 'manual'
-        ? normalizeSelectedPrescription(itemPrescription, item.type) || itemPrescription
-        : itemPrescription;
-      let namePart = item.type === 'manual' && isCurrentPrescription
-        ? applyPrescriptionDoseTagToContent(cleanPatientName, normalizedItemPrescription, config.doseTags)
-        : strip4060FromContent(cleanPatientName);
-      if (userRemovedDoseTag) {
-        namePart = stripDoseTagFromContent(
-          namePart,
-          getConfiguredDoseTagFromContent(namePart, config.doseTags)
-        );
-      }
+        ? normalizeSelectedPrescription(latestPrescription, item.type) || latestPrescription
+        : latestPrescription;
+      const itemDoseTag = isCurrentPrescription
+        ? getEffectiveDoseTagForPrescription(normalizedItemPrescription, item.type === 'manual')
+        : '';
+      let namePart = itemDoseTag && !userRemovedDoseTag
+        ? applyDoseTagToContent(baseCleanPatientName, itemDoseTag)
+        : baseCleanPatientName;
       const latestBodyPart = getHistoryBodyPart(item)
         || candidate.latestNonEmptyBodyPart
-        || '';
-      const latestPrescription = getHistoryPrescription(item)
-        || candidate.latestNonEmptyPrescription
         || '';
       const prescriptions = Array.from(candidate.prescriptions);
       const bodyPartVisitMap = Object.fromEntries(candidate.bodyPartVisitMap.entries());
@@ -923,7 +1026,7 @@ export default function useSchedulerAutoText({
       return {
         chartNumber,
         namePart,
-        cleanName: cleanPatientName,
+        cleanName: baseCleanPatientName,
         nextVisit,
         displayVisit: effectiveVisit,
         lastDate: item.date || '',
@@ -961,10 +1064,17 @@ export default function useSchedulerAutoText({
     }
 
     const sortedOptions = sortAutoFillOptions(options);
-    let selected = pickManualOptionForDosePrescription(sortedOptions, taggedManualPrescription)
+    const sortedSchedulerOptions = sortAutoFillOptions(schedulerOptions);
+    const resolvedInputPrescription = matchingInputDosePrescriptions.length > 0
+      ? (resolveSharedDoseTagPrescription(
+          matchingInputDosePrescriptions,
+          collectPreferredPrescriptionsFromOptions(sortedSchedulerOptions, sortedOptions)
+        ) || initialPrescription)
+      : initialPrescription;
+    let selected = pickOptionForDosePrescriptions(sortedOptions, matchingInputDosePrescriptions)
       || sortedOptions[0];
     if (!selected) return { text: withInlineNote(rawNameForMatching) };
-    const localSchedulerOption = sortAutoFillOptions(schedulerOptions).find((option) => {
+    const localSchedulerOption = sortedSchedulerOptions.find((option) => {
       const optionChart = String(option?.chartNumber || '').trim();
       const selectedChart = String(selected?.chartNumber || '').trim();
       if (optionChart && selectedChart) return optionChart === selectedChart;
@@ -1050,25 +1160,35 @@ export default function useSchedulerAutoText({
       { exclude4060: userRemovedDoseTag }
     );
 
-    if (has4060Pattern(rawNameForMatching) && initialPrescription !== undefined) {
+    if (rawNameForMatching.includes('/') && hasDoseTagPattern(rawNameForMatching) && resolvedInputPrescription !== undefined) {
       const baseMerge = searchChart
         ? (selected.mergeSpan || inheritedMergeSpan || clearPatientMergeSpan())
         : (selected.mergeSpan || inheritedMergeSpan);
       return {
         text: withInlineNote(rawNameForMatching),
-        prescription: firstConfiguredPrescription(taggedManualPrescription, initialPrescription),
+        prescription: firstConfiguredPrescription(resolvedInputPrescription),
         bodyPart: effectiveBodyPart,
         mergeSpan: buildMergeSpanWithBodyPartOptions(baseMerge, selected.bodyParts),
       };
     }
 
+    const cleanSelectedBaseName = stripConfiguredOrLegacyDoseTag(selected.cleanName || selected.namePart);
+    const resolvedInputDoseTag = resolvedInputPrescription !== undefined
+      ? getEffectiveDoseTagForPrescription(
+          resolvedInputPrescription,
+          manualPrescriptionSet.has(resolvedInputPrescription)
+            || Boolean(normalizeManualTherapyPrescriptionAlias(resolvedInputPrescription, manualTherapyPrescriptions))
+        )
+      : '';
     const effectiveNamePart = shouldOmitSelectedPrescription
-      ? strip4060FromContent(selected.namePart)
-      : selected.namePart;
+      ? stripConfiguredOrLegacyDoseTag(selected.namePart)
+      : (resolvedInputPrescription !== undefined && !userRemovedDoseTag && resolvedInputDoseTag
+        ? applyDoseTagToContent(cleanSelectedBaseName, resolvedInputDoseTag)
+        : selected.namePart);
     let autoText = selected.chartNumber
       ? `${selected.chartNumber}/${effectiveNamePart}`
       : effectiveNamePart;
-    if (!selected.doseTag && !userRemovedDoseTag && !shouldOmitSelectedPrescription) {
+    if (!selected.doseTag && !resolvedInputDoseTag && !userRemovedDoseTag && !shouldOmitSelectedPrescription) {
       const pureChartInput = /^\d+$/.test(rawNameForMatching.replace(/\(\d+\)$/, '').trim());
       if (!pureChartInput) {
         const inputDoseMatch = rawNameForMatching.match(/(\d{2,3})(?:\(\d+\))?$/);
@@ -1080,11 +1200,11 @@ export default function useSchedulerAutoText({
     autoText += explicitVisitSuffix || explicitNoteSuffix || `(${effectiveVisitCount})`;
     autoText = normalize4060StarOrder(autoText);
 
-    const autoPrescription = (taggedManualPrescription || initialPrescription !== undefined)
-      ? firstConfiguredPrescription(taggedManualPrescription, initialPrescription)
+    const autoPrescription = (resolvedInputPrescription !== undefined)
+      ? firstConfiguredPrescription(resolvedInputPrescription)
       : (userRemovedDoseTag
         ? normalizeSelectedPrescription(selected.latestPrescription || selected.prescription, selected.type)
-        : (has4060Pattern(autoText)
+        : (hasDoseTagPattern(autoText)
           ? (normalizeSelectedPrescription(selected.latestPrescription || selected.prescription, selected.type) || undefined)
           : (shouldOverwriteContent
             ? normalizeSelectedPrescription(selected.latestPrescription || selected.prescription, selected.type)
@@ -1156,7 +1276,7 @@ export default function useSchedulerAutoText({
     }
   }, [
     memos,
-    pickManualOptionForDosePrescription,
+    pickOptionForDosePrescriptions,
     showAutoFillDialog,
     shouldAutoFormatSchedulerName,
     weeks,

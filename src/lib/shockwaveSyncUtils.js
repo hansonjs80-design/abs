@@ -1,7 +1,10 @@
 import { supabase } from './supabaseClient.js';
 import { generateShockwaveCalendar, getTodayKST } from './calendarUtils.js';
-import { has4060Pattern, get4060PrescriptionFromContent } from './schedulerContentFormat.js';
-import { getScheduleItemTreatmentGroup } from './prescriptionScheduleSettings.js';
+import { has4060Pattern } from './schedulerContentFormat.js';
+import {
+  getPrescriptionFromConfiguredDoseTag,
+  getScheduleItemTreatmentGroup,
+} from './prescriptionScheduleSettings.js';
 import { TREATMENT_COMPLETE_BG } from './schedulerUtils.js';
 import { normalizePrescriptionKey } from './shockwaveStatsCountUtils.js';
 import { getShockwaveScheduleBaseRowCount } from './scheduleHiddenCellRelocationUtils.js';
@@ -201,6 +204,17 @@ export function resolveShockwaveSchedulePrescriptionCount({ prescription, fallba
   return prescription || fallbackPrescription ? 1 : '';
 }
 
+function resolveShockwaveOrShinjangCellPrescription(cell, treatmentGroup, settings, year, month) {
+  const explicit = String(cell?.prescription || '').trim();
+  if (explicit) return explicit;
+  if (treatmentGroup === 'shinjang_spray' || treatmentGroup === 'shockwave') {
+    return getPrescriptionFromConfiguredDoseTag(settings, year, month, cell?.content, {
+      preferredGroup: treatmentGroup,
+    }) || '';
+  }
+  return '';
+}
+
 function buildSchedulerRowPlacement(items, existingRows) {
   const parsedExistingRows = (existingRows || [])
     .map((row) => {
@@ -354,11 +368,18 @@ async function runTodayShockwaveScheduleToStatsSync({
     if (treatmentGroup === 'manual_therapy') return;
 
     const parsed = parseTherapyInfo(cell?.content, {
-      allowManualDuration: treatmentGroup === 'shinjang_spray',
+      allowManualDuration: treatmentGroup === 'shinjang_spray' || treatmentGroup === 'shockwave',
     });
     if (!parsed) return;
 
     const therapistName = resolveTherapistName(c, dayInfo.day, therapists, monthlyTherapists);
+    const resolvedPrescription = resolveShockwaveOrShinjangCellPrescription(
+      cell,
+      treatmentGroup,
+      settings,
+      year,
+      month
+    );
     newLogs.push({
       r,
       c,
@@ -369,8 +390,8 @@ async function runTodayShockwaveScheduleToStatsSync({
       visit_count: parsed.visit_count || '',
       body_part: cell?.body_part || parsed.body_part || '',
       therapist_name: therapistName,
-      prescription: cell?.prescription || get4060PrescriptionFromContent(cell?.content) || '',
-      prescription_count: (cell?.prescription || get4060PrescriptionFromContent(cell?.content)) ? 1 : null,
+      prescription: resolvedPrescription,
+      prescription_count: resolvedPrescription ? 1 : null,
     });
   });
 
@@ -613,12 +634,18 @@ export function collectCompletedShockwaveScheduleRowsForMonth({
     if (treatmentGroup === 'manual_therapy') return;
 
     const parsed = parseTherapyInfo(cell?.content, {
-      allowManualDuration: treatmentGroup === 'shinjang_spray',
+      allowManualDuration: treatmentGroup === 'shinjang_spray' || treatmentGroup === 'shockwave',
     });
     if (!parsed) return;
 
     const therapistName = resolveTherapistName(c, dayInfo.day, therapists, monthlyTherapists);
-    const prescription = cell?.prescription || get4060PrescriptionFromContent(cell?.content) || '';
+    const prescription = resolveShockwaveOrShinjangCellPrescription(
+      cell,
+      treatmentGroup,
+      settings,
+      year,
+      month
+    );
     collected.push({
       day: dayInfo.day,
       r,
@@ -697,7 +724,7 @@ export async function syncMonthShockwaveScheduleToStats({
       if (treatmentGroup === 'manual_therapy') return;
 
       const parsed = parseTherapyInfo(cell?.content, {
-        allowManualDuration: treatmentGroup === 'shinjang_spray',
+        allowManualDuration: treatmentGroup === 'shinjang_spray' || treatmentGroup === 'shockwave',
       });
       if (!parsed) return;
 

@@ -9,13 +9,35 @@ function getDoseTagFromContent(content = '', doseTags = {}) {
   return String(detectedPrescription || '').replace(/[^\d]/g, '');
 }
 
-function findPrescriptionByDoseTag(content, doseTags = {}, durationMinutesMap = {}, slotMinutes) {
+function getMatchingDoseTagPrescriptions(content, doseTags = {}) {
   const contentDoseTag = getDoseTagFromContent(content, doseTags);
-  if (!contentDoseTag || !doseTags || typeof doseTags !== 'object') return '';
-  return Object.entries(doseTags).find(([candidate, tag]) => (
-    normalizeDoseTagInput(tag).toUpperCase() === contentDoseTag.toUpperCase() &&
+  if (!contentDoseTag || !doseTags || typeof doseTags !== 'object') return [];
+  const normalizedTarget = contentDoseTag.toUpperCase();
+  return Object.entries(doseTags)
+    .filter(([, tag]) => normalizeDoseTagInput(tag).toUpperCase() === normalizedTarget)
+    .map(([candidate]) => candidate);
+}
+
+function findPrescriptionByDoseTag(
+  content,
+  doseTags = {},
+  durationMinutesMap = {},
+  slotMinutes,
+  preferredPrescription = ''
+) {
+  const matchingCandidates = getMatchingDoseTagPrescriptions(content, doseTags);
+  if (matchingCandidates.length === 0) return '';
+
+  const preferred = String(preferredPrescription || '').trim();
+  if (preferred && matchingCandidates.includes(preferred)) {
+    return getManualTherapyRowSpan(preferred, { durationMinutesMap, slotMinutes }) > 1
+      ? preferred
+      : '';
+  }
+
+  return matchingCandidates.find((candidate) => (
     getManualTherapyRowSpan(candidate, { durationMinutesMap, slotMinutes }) > 1
-  ))?.[0] || '';
+  )) || '';
 }
 
 function hasActivePrescriptionConfig(durationMinutesMap = {}, doseTags = {}) {
@@ -46,7 +68,21 @@ export function resolveManualTherapyAutoPrescription({
   doseTags = {},
   slotMinutes,
 } = {}) {
-  const doseTagPrescription = findPrescriptionByDoseTag(content, doseTags, durationMinutesMap, slotMinutes);
+  const explicitPrescription = String(prescription || '').trim();
+  const matchingDoseTagPrescriptions = getMatchingDoseTagPrescriptions(content, doseTags);
+  if (explicitPrescription && matchingDoseTagPrescriptions.includes(explicitPrescription)) {
+    return getManualTherapyRowSpan(explicitPrescription, { durationMinutesMap, slotMinutes }) > 1
+      ? explicitPrescription
+      : '';
+  }
+
+  const doseTagPrescription = findPrescriptionByDoseTag(
+    content,
+    doseTags,
+    durationMinutesMap,
+    slotMinutes,
+    explicitPrescription
+  );
   if (doseTagPrescription) return doseTagPrescription;
 
   const contentPrescription = get4060PrescriptionFromContent(content);
@@ -57,7 +93,6 @@ export function resolveManualTherapyAutoPrescription({
     return contentPrescription;
   }
 
-  const explicitPrescription = String(prescription || '').trim();
   if (
     isConfiguredAutoPrescription(explicitPrescription, durationMinutesMap, doseTags) &&
     getManualTherapyRowSpan(explicitPrescription, { durationMinutesMap, slotMinutes }) > 1

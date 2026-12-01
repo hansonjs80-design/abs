@@ -1,7 +1,10 @@
 import { generateShockwaveCalendar } from './calendarUtils.js';
 import { buildScheduleRowsBySchedulerCellKey, getScheduleRowSchedulerCellKey, getScheduleDayDateKey } from './schedulerHistoryCandidateUtils.js';
 import { getExplicitVisitSuffix, parseSchedulerPatientIdentity } from './schedulerCellTextUtils.js';
-import { getPrescriptionFromConfiguredDoseTag } from './prescriptionScheduleSettings.js';
+import {
+  getPrescriptionFromConfiguredDoseTag,
+  getScheduleItemTreatmentGroup,
+} from './prescriptionScheduleSettings.js';
 import { isTreatmentCancelBg } from './scheduleStatusUtils.js';
 
 // Patient history and insurance eligibility have different inclusion rules.
@@ -18,8 +21,19 @@ export function buildShockwaveVisitScheduleRows(schedules, settings, lastDate) {
     if (date > lastDate) return [];
     const patient = parseSchedulerPatientIdentity(row.content || '');
     const excluded = !patient.patientName || Boolean(row.merge_span?.mergedInto) || isTreatmentCancelBg(row.bg_color);
+    const rowYear = Number(row.year);
+    const rowMonth = Number(row.month);
+    const preferredGroup = row.prescription
+      ? ''
+      : getScheduleItemTreatmentGroup(row, settings, rowYear, rowMonth);
     return [{ ...row, date, scheduler_cell_key, _schedule: true, _excluded: excluded,
-      prescription: row.prescription || getPrescriptionFromConfiguredDoseTag(settings, Number(row.year), Number(row.month), row.content) || '',
+      prescription: row.prescription || getPrescriptionFromConfiguredDoseTag(
+        settings,
+        rowYear,
+        rowMonth,
+        row.content,
+        preferredGroup ? { preferredGroup } : undefined
+      ) || '',
       chart_number: patient.patientChart || '', patient_name: patient.patientName || '',
       visit_count: getExplicitVisitSuffix(row.content || '').replace(/[()]/g, ''),
     }];

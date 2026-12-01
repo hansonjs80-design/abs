@@ -657,6 +657,36 @@ export default function usePatientHistoryActions({
         return calendarCacheRef.current.get(key);
       };
 
+      const explicitSchedulePrescriptions = scheduleCandidates
+        .filter((s) => {
+          const content = s?.content || '';
+          if (!content || !String(s?.prescription || '').trim()) return false;
+          const parsed = parseSchedulerPatientIdentity(content);
+          return patientHistoryIdentityMatches({
+            chartParam,
+            nameParam,
+            chartValue: parsed.patientChart,
+            nameValue: parsed.patientName,
+          });
+        })
+        .map((s) => String(s.prescription).trim());
+
+      const explicitLogPrescriptions = (Array.isArray(fetchedLogData) ? fetchedLogData : [])
+        .filter((log) => {
+          if (!String(log?.prescription || '').trim()) return false;
+          return patientHistoryIdentityMatches({
+            chartParam,
+            nameParam,
+            chartValue: log.chart_number,
+            nameValue: log.patient_name,
+          });
+        })
+        .map((log) => String(log.prescription).trim());
+      const preferredHistoryPrescriptions = [
+        ...explicitSchedulePrescriptions,
+        ...explicitLogPrescriptions,
+      ];
+
       const earlyMonthlyTargets = new Map();
       scheduleCandidates.forEach((s) => {
         const content = s?.content || '';
@@ -669,7 +699,9 @@ export default function usePatientHistoryActions({
           nameValue: parsed.patientName,
         })) return;
         const schedulePrescription = s.prescription
-          || getPrescriptionFromConfiguredDoseTag(settings, s.year, s.month, content)
+          || getPrescriptionFromConfiguredDoseTag(settings, s.year, s.month, content, {
+            preferredPrescriptions: preferredHistoryPrescriptions,
+          })
           || get4060PrescriptionFromContent(content);
         const historyGroup = getPatientHistoryTreatmentGroup({
           type: 'schedule',
@@ -766,7 +798,9 @@ export default function usePatientHistoryActions({
           const visitSuffix = getExplicitVisitSuffix(content);
           const visitCount = visitSuffix.replace(/[()]/g, '') || '';
           const schedulePrescription = s.prescription
-            || getPrescriptionFromConfiguredDoseTag(settings, s.year, s.month, content)
+            || getPrescriptionFromConfiguredDoseTag(settings, s.year, s.month, content, {
+              preferredPrescriptions: preferredHistoryPrescriptions,
+            })
             || get4060PrescriptionFromContent(content);
           const historyGroup = getPatientHistoryTreatmentGroup({
             type: 'schedule',
@@ -953,7 +987,9 @@ export default function usePatientHistoryActions({
 
               const visitSuffix = getExplicitVisitSuffix(content);
               const currentPrescription = memo.prescription
-                || getPrescriptionFromConfiguredDoseTag(settings, currentYear, currentMonth, content)
+                || getPrescriptionFromConfiguredDoseTag(settings, currentYear, currentMonth, content, {
+                  preferredPrescriptions: preferredHistoryPrescriptions,
+                })
                 || get4060PrescriptionFromContent(content);
               const historyGroup = getPatientHistoryTreatmentGroup({
                 type: 'draft',

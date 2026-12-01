@@ -92,7 +92,13 @@ export function normalizeInsuranceRecord(row, settings, allowAdjacentMonth = fal
     || (isSchedule ? 'shockwave' : '');
   const prescription = String(
     row.prescription
-    || (settings && getPrescriptionFromConfiguredDoseTag(settings, Number(date.slice(0, 4)), Number(date.slice(5, 7)), row.content))
+    || (settings && getPrescriptionFromConfiguredDoseTag(
+      settings,
+      Number(date.slice(0, 4)),
+      Number(date.slice(5, 7)),
+      row.content,
+      { preferredGroup: group }
+    ))
     || ''
   ).normalize('NFKC');
   const category = group === 'shinjang_spray'

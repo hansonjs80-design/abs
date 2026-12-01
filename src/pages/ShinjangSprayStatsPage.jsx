@@ -233,6 +233,11 @@ export default function ShinjangSprayStatsPage() {
         currentMonth,
         'manual_therapy'
       );
+      const currentSpraySettings = getEffectiveShinjangSpraySettings(
+        settingsForMonth,
+        currentYear,
+        currentMonth
+      );
       const memosForMonth = loadedMemos && typeof loadedMemos === 'object'
         ? loadedMemos
         : memosRef.current;
@@ -259,6 +264,8 @@ export default function ShinjangSprayStatsPage() {
         manualPrescriptions: manualSettings?.prescriptions,
         manualDoseTags: manualSettings?.dose_tags,
         manualDurations: manualSettings?.duration_minutes,
+        shinjangPrescriptions: currentSpraySettings?.prescriptions,
+        shinjangDoseTags: currentSpraySettings?.dose_tags,
         scheduleGroups: settingsForMonth?.prescription_schedule_groups,
       });
 
@@ -329,6 +336,7 @@ export default function ShinjangSprayStatsPage() {
             month: currentMonth,
             settings: settingsForMonth,
             scheduleAuthoritative: hasAuthoritativeSchedule,
+            allowShinjangSpray: true,
           }
         );
 
