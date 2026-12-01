@@ -31,6 +31,14 @@ import './MonthlyTherapistConfig.css';
 const WEEKLY_OPERATING_DAYS = [1, 2, 3, 4, 5, 6];
 const STANDARD_WEEKDAYS = [1, 2, 3, 4, 5];
 
+function constrainModalPosition(position, modal) {
+  const backdrop = modal.parentElement;
+  return {
+    left: Math.max(0, Math.min(position.left, backdrop.clientWidth - modal.offsetWidth)),
+    top: Math.max(0, Math.min(position.top, backdrop.clientHeight - modal.offsetHeight)),
+  };
+}
+
 /**
  * 월별 치료사 설정 모달
  * - 충격파 / 도수치료 / 신장분사 탭 분리
@@ -54,6 +62,52 @@ export default function MonthlyTherapistConfig({
 }) {
   const [configSection, setConfigSection] = useState('therapists'); // therapists | weekly | dates | staffBlocks | textStyle
   const [activeTab, setActiveTab] = useState('shockwave'); // 'shockwave' | 'manual_therapy' | 'shinjang_spray'
+  const [modalPosition, setModalPosition] = useState(null);
+  const modalRef = useRef(null);
+  const modalDragRef = useRef(null);
+  const isModalPositioned = modalPosition !== null;
+
+  useEffect(() => {
+    if (!isModalPositioned) return;
+    const modal = modalRef.current;
+    const observer = new ResizeObserver(() => {
+      setModalPosition((position) => {
+        if (!position) return position;
+        const next = constrainModalPosition(position, modal);
+        return next.left === position.left && next.top === position.top ? position : next;
+      });
+    });
+    observer.observe(modal);
+    observer.observe(modal.parentElement);
+    return () => observer.disconnect();
+  }, [isModalPositioned]);
+
+  const startModalDrag = (event) => {
+    if (event.button !== 0 || modalDragRef.current || event.target.closest('button')) return;
+    const { left, top } = modalRef.current.getBoundingClientRect();
+    modalDragRef.current = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX - left,
+      offsetY: event.clientY - top,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  };
+
+  const moveModal = (event) => {
+    const drag = modalDragRef.current;
+    if (drag?.pointerId !== event.pointerId) return;
+    const modal = modalRef.current;
+    const { left, top } = modal.parentElement.getBoundingClientRect();
+    setModalPosition(constrainModalPosition({
+      left: event.clientX - left - drag.offsetX,
+      top: event.clientY - top - drag.offsetY,
+    }, modal));
+  };
+
+  const finishModalDrag = (event) => {
+    if (modalDragRef.current?.pointerId === event.pointerId) modalDragRef.current = null;
+  };
 
   const shinjangSprayTherapists = useMemo(() => buildShinjangSprayDefaultTherapists({
     shockwaveTherapists: therapists,
@@ -1808,9 +1862,16 @@ export default function MonthlyTherapistConfig({
     <div className="monthly-therapist-backdrop" onMouseDown={onClose}>
       <div
         className="monthly-therapist-modal"
+        ref={modalRef}
+        style={modalPosition ? { position: 'absolute', ...modalPosition } : undefined}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="monthly-therapist-header">
+        <div
+          className="monthly-therapist-header"
+          onPointerDown={startModalDrag}
+          onPointerMove={moveModal}
+          onLostPointerCapture={finishModalDrag}
+        >
           <h3 className="monthly-therapist-title">
             {year}년 {month}월 스케줄 설정
           </h3>

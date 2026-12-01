@@ -6,7 +6,6 @@
 .monthly-therapist-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -31,6 +30,13 @@
   align-items: center;
   justify-content: space-between;
   padding: 16px 18px 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.monthly-therapist-header:active {
+  cursor: grabbing;
 }
 
 .monthly-therapist-title {
