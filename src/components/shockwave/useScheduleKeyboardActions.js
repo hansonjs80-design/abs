@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import {
   SCHEDULER_HOLIDAY_BG,
   isUndoShortcutEvent,
+  nextScheduleMutationTimestamp,
   stepReservationTimeWithinCellBase,
   getReservationTimeFromMergeSpan,
   buildMergeSpanWithReservationTime,
@@ -469,13 +470,25 @@ export default function useScheduleKeyboardActions({
     const rawSelected = selectedKeysRef.current && selectedKeysRef.current.size > 0
       ? selectedKeysRef.current
       : new Set([cellKey(activeCell.w, activeCell.d, activeCell.r, activeCell.c)]);
-    const selectionMemos = memosRef.current || {};
+    const selectionMemos = { ...(memosRef.current || {}), ...(pendingMemoOverridesRef.current || {}) };
     const selectionMergeSpans = pendingMergeSpansRef.current || {};
     const keys = Array.from(new Set(Array.from(rawSelected).map((key) => {
       const mergeSpan = selectionMergeSpans[key] || selectionMemos[key]?.merge_span;
       return mergeSpan?.mergedInto || key;
     })));
     const saveMemo = onSaveMemoRef.current;
+    const actionTimestamp = nextScheduleMutationTimestamp();
+    invalidateSavesRef.current?.(
+      keys
+        .map((key) => key.split('-').map(Number))
+        .filter((parts) => parts.length === 4 && parts.every(Number.isFinite))
+        .map(([week_index, day_index, row_index, col_index]) => ({
+          week_index,
+          day_index,
+          row_index,
+          col_index,
+        }))
+    );
 
     (async () => {
       let anyChanged = false;
@@ -489,7 +502,7 @@ export default function useScheduleKeyboardActions({
       };
 
       for (const key of keys) {
-        const latestMemos = memosRef.current || {};
+        const latestMemos = { ...(memosRef.current || {}), ...(pendingMemoOverridesRef.current || {}) };
         const latestPending = pendingRef.current || {};
         const [kw, kd, kr, kc] = key.split('-').map(Number);
         if (![kw, kd, kr, kc].every(Number.isFinite)) continue;
@@ -544,7 +557,7 @@ export default function useScheduleKeyboardActions({
             updateOpenContextMenuSnapshotFromPayload(unmergePayload.payload);
             syncPendingShortcutSavesFromPayload(unmergePayload.payload);
 
-            const success = await saveBulkRef.current?.(unmergePayload.payload);
+            const success = await saveBulkRef.current?.(unmergePayload.payload, { actionTimestamp });
             if (success) {
               anyChanged = true;
             } else {
@@ -588,7 +601,7 @@ export default function useScheduleKeyboardActions({
           updateOpenContextMenuSnapshotFromPayload(manualTherapyMerge.payload);
           syncPendingShortcutSavesFromPayload(manualTherapyMerge.payload);
 
-          const success = await saveBulkRef.current?.(manualTherapyMerge.payload);
+          const success = await saveBulkRef.current?.(manualTherapyMerge.payload, { actionTimestamp });
           if (success) {
             anyChanged = true;
           } else {
@@ -624,7 +637,7 @@ export default function useScheduleKeyboardActions({
             updateOpenContextMenuSnapshotFromPayload(unmergePayload.payload);
             syncPendingShortcutSavesFromPayload(unmergePayload.payload);
 
-            const success = await saveBulkRef.current?.(unmergePayload.payload);
+            const success = await saveBulkRef.current?.(unmergePayload.payload, { actionTimestamp });
             if (success) {
               anyChanged = true;
             } else {
@@ -673,7 +686,8 @@ export default function useScheduleKeyboardActions({
           memo.bg_color,
           fallbackPayload.merge_span,
           targetPrescription,
-          memo.body_part
+          memo.body_part,
+          { actionTimestamp }
         );
         if (success) {
           anyChanged = true;
@@ -695,7 +709,7 @@ export default function useScheduleKeyboardActions({
     })();
 
     return true;
-  }, [addToast, applyPayloadToLatestRefs, cellKey, contextMenu, currentMonth, currentYear, editingCell, getLatestSelectedCell, pendingRef, rowCount, shockwaveSettings, syncPendingShortcutSavesFromPayload, updateOpenContextMenuSnapshotFromPayload, confirmScheduleReservationWarnings]);
+  }, [addToast, applyPayloadToLatestRefs, cellKey, contextMenu, currentMonth, currentYear, editingCell, getLatestSelectedCell, pendingMemoOverridesRef, pendingRef, rowCount, shockwaveSettings, syncPendingShortcutSavesFromPayload, updateOpenContextMenuSnapshotFromPayload, confirmScheduleReservationWarnings]);
 
   const moveSelectedCells = useCallback(({ rowDelta = 0, colDelta = 0 }) => {
     const activeCell = getLatestSelectedCell();

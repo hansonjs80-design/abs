@@ -34,6 +34,7 @@ import {
   getBodyPartOptionsFromMergeSpan,
   getMemoListFromMergeSpan,
   getReservationTimeFromMergeSpan,
+  nextScheduleMutationTimestamp,
   normalizeBodyPartKey,
   normalizeReservationTimeValue,
   normalizeVisitInputValue,
@@ -287,6 +288,19 @@ export default function useScheduleContextMenuActions({
       const payloadByKey = new Map();
       const affectedKeys = new Set(keys);
       const fallbackSaves = [];
+      const actionTimestamp = nextScheduleMutationTimestamp();
+
+      invalidateCellSavesForPayload?.(
+        keys
+          .map((key) => String(key || '').split('-').map(Number))
+          .filter((parts) => parts.length === 4 && parts.every(Number.isFinite))
+          .map(([week_index, day_index, row_index, col_index]) => ({
+            week_index,
+            day_index,
+            row_index,
+            col_index,
+          }))
+      );
 
       // Confirm the entire proposed batch before changing snapshots, merging, or saving.
       const proposed = keys.map((key) => {
@@ -483,7 +497,7 @@ export default function useScheduleContextMenuActions({
               prescription: prescriptionValue || null,
               body_part: memo.body_part || null,
             });
-            fallbackSaves.push(onSaveMemo(currentYear, currentMonth, w, d, r, c, updatedContent, memo.bg_color, fallbackPayload.merge_span, prescriptionValue, memo.body_part));
+            fallbackSaves.push(onSaveMemo(currentYear, currentMonth, w, d, r, c, updatedContent, memo.bg_color, fallbackPayload.merge_span, prescriptionValue, memo.body_part, { actionTimestamp }));
           }
         }
       }
@@ -496,7 +510,7 @@ export default function useScheduleContextMenuActions({
         mergeSchedulePayloadIntoPendingContextSaves(saveDebounceRef.current.pending, payload);
         applyImmediateCellDisplay?.(payload, { keepContextMenuOpen: Boolean(contextMenu) });
         applyImmediateMergeSpan?.(payload);
-        const success = await saveShockwaveMemosBulk(payload);
+        const success = await saveShockwaveMemosBulk(payload, { actionTimestamp });
         if (success) {
           clearImmediateCellDisplay?.(payload);
         } else {

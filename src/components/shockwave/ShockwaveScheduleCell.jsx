@@ -39,8 +39,9 @@ function saveSchedulerInputValueOnce({
   const targetInput = input || event?.currentTarget || event?.target;
   const value = editDraftRef.current?.value ?? targetInput?.value ?? '';
   skipNextEditBlurSaveRef.current = true;
-  targetInput?.blur?.();
+  if (targetInput) targetInput.value = '';
   editDraftRef.current = null;
+  targetInput?.blur?.();
   if (String(value || '').trim()) onSave(value);
 }
 
@@ -65,8 +66,9 @@ function saveSchedulerInputAfterComposition({
     window.requestAnimationFrame(() => {
       const value = targetInput?.value ?? editDraftRef.current?.value ?? '';
       skipNextEditBlurSaveRef.current = true;
-      targetInput?.blur?.();
+      if (targetInput) targetInput.value = '';
       editDraftRef.current = null;
+      targetInput?.blur?.();
       if (String(value || '').trim()) onSave(value);
     });
   };
@@ -505,8 +507,17 @@ const MemoizedCell = memo(({
               setImePreviewCell((prev) => (prev === cellKey ? null : prev));
               if (skipNextEditBlurSaveRef.current) { skipNextEditBlurSaveRef.current = false; return; }
               const blurValue = e.target.value;
-              if (isEditing || (blurValue && blurValue.trim())) {
+              const hasDirtyDraft = editDraftRef.current?.key === cellKey && Boolean(editDraftRef.current.dirty);
+              if (isEditing || ((isImePreview || hasDirtyDraft) && blurValue && blurValue.trim())) {
+                if (!isEditing) {
+                  e.target.value = '';
+                }
+                if (editDraftRef.current?.key === cellKey) {
+                  editDraftRef.current = null;
+                }
                 handleCellSave(weekIdx, dayIdx, rowIdx, colIdx, blurValue);
+              } else if (!isEditing && e.target.value) {
+                e.target.value = '';
               }
             }}
             onKeyDown={e => {

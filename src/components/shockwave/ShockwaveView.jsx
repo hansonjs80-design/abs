@@ -652,7 +652,7 @@ export default function ShockwaveView({
 
 
   const { buildSchedulerAutoText } = useSchedulerAutoText({
-    memos,
+    memos: effectiveMemos,
     weeks,
     settings,
     setChartSelector,
@@ -789,6 +789,7 @@ export default function ShockwaveView({
     const patchKey = `${monthKey}-${settings?.interval_minutes || 10}`;
     if (loadedMemosKey !== monthKey) return;
     if (prescriptionPatchKeyRef.current === patchKey) return; // 이미 이번 설정으로 패치 완료
+    prescriptionPatchKeyRef.current = patchKey; // 패치 시도 표시 (초기 빈 배열일 때도 즉시 기록하여 첫 셀 입력 시 오작동 방지)
     if (!memos || Object.keys(memos).length === 0) return;
 
     const fixEntries = [];
@@ -926,15 +927,15 @@ export default function ShockwaveView({
       });
       const hasCompletedFix = fixEntries.some(({ key }) => isTreatmentCompleteBg(memos[key]?.bg_color));
       const bulkUpdates = Array.from(payloadByKey.values());
-      const ok = await saveShockwaveMemosBulk(bulkUpdates, {
+      const ok = await queuedSaveShockwaveMemosBulk(bulkUpdates, {
         deferStatsSync: true,
         skipStatsSync: !hasCompletedFix,
       });
-      if (ok) {
+      if (ok && Object.keys(pendingMemoOverridesRef.current || {}).length === 0) {
         await onLoadMemos(currentYear, currentMonth, { silent: true });
       }
     })();
-  }, [loadedMemosKey, currentYear, currentMonth, settings, memos, baseTimeSlots.length, saveShockwaveMemosBulk, onLoadMemos, prescriptionScheduleSettings.durationMinutesMap, prescriptionScheduleSettings.doseTags, prescriptionScheduleSettings.schedulerPrescriptions, getDefaultReservationTime]);
+  }, [loadedMemosKey, currentYear, currentMonth, settings, memos, baseTimeSlots.length, queuedSaveShockwaveMemosBulk, onLoadMemos, pendingMemoOverridesRef, prescriptionScheduleSettings.durationMinutesMap, prescriptionScheduleSettings.doseTags, prescriptionScheduleSettings.schedulerPrescriptions, getDefaultReservationTime]);
 
   const isEditableTarget = useCallback((target) => {
     return (
@@ -1488,10 +1489,11 @@ export default function ShockwaveView({
       clearTimeout(editAutosaveTimerRef.current);
       editAutosaveTimerRef.current = null;
     }
-    const oldContent = memos[key]?.content || '';
-    const oldPrescription = memos[key]?.prescription || '';
-    const oldBodyPart = memos[key]?.body_part || null;
-    const oldMergeSpan = memos[key]?.merge_span || EMPTY_SCHEDULE_MERGE_SPAN;
+    const currentCommittedMemo = effectiveMemos[key] || memos[key] || {};
+    const oldContent = currentCommittedMemo.content || '';
+    const oldPrescription = currentCommittedMemo.prescription || '';
+    const oldBodyPart = currentCommittedMemo.body_part || null;
+    const oldMergeSpan = pendingMergeSpans[key] || currentCommittedMemo.merge_span || EMPTY_SCHEDULE_MERGE_SPAN;
     const defaultEditMerge = defaultEditMergeSpanRef.current[key];
     delete defaultEditMergeSpanRef.current[key];
     const defaultEditMergeSpan = defaultEditMerge?.mergeSpan;
@@ -1576,9 +1578,12 @@ export default function ShockwaveView({
       );
     }
     if (editInputRef.current?.dataset?.cellKey === key) {
-      editInputRef.current.value = newContent;
-      setEditValue(newContent);
-      editDraftRef.current = { key, value: newContent, dirty: false };
+      if (!editInputRef.current.dataset.hiddenInput) {
+        editInputRef.current.value = newContent;
+        setEditValue(newContent);
+      } else {
+        editInputRef.current.value = '';
+      }
     }
     let newPrescription = forcedPrescription !== undefined ? forcedPrescription : result?.prescription;
     const newBodyPart = forcedBodyPart !== undefined ? forcedBodyPart : (result?.bodyPart !== undefined ? result.bodyPart : oldBodyPart);
@@ -1612,7 +1617,7 @@ export default function ShockwaveView({
     const hasBodyPartResult = forcedBodyPart !== undefined || (typeof result === 'object' && result !== null && Object.prototype.hasOwnProperty.call(result, 'bodyPart'));
     const hasMergeSpanResult = Boolean(defaultEditMergeSpan) || (typeof result === 'object' && result !== null && Object.prototype.hasOwnProperty.call(result, 'mergeSpan'));
 
-    const targetBgColor = forcedBgColor !== undefined ? forcedBgColor : (memos[key]?.bg_color || null);
+    const targetBgColor = forcedBgColor !== undefined ? forcedBgColor : (currentCommittedMemo.bg_color || null);
 
     // 이름에 도수치료 숫자 패턴이 있으면 해당 처방을 자동 설정 (처방 강제지정이 없을 때만)
     if (forcedPrescription === undefined) {
@@ -2059,7 +2064,7 @@ export default function ShockwaveView({
         r,
         c,
         oldContent,
-        oldBg: memos[key]?.bg_color,
+        oldBg: currentCommittedMemo.bg_color,
         oldMergeSpan,
         oldPrescription: oldPrescription || null,
         oldBodyPart: oldBodyPart || null,
@@ -2113,9 +2118,18 @@ export default function ShockwaveView({
     const activeKey = draft?.key || editingCell;
     if (!activeKey) return null;
 
-    const nextValue = editInputRef.current?.value ?? draft?.value ?? editValue ?? '';
     const shouldCommit = Boolean(draft?.dirty) || editingCell === activeKey;
-    if (!shouldCommit && !String(nextValue || '').trim()) return null;
+    if (!shouldCommit) return null;
+
+    const nextValue = (
+      editInputRef.current?.dataset?.cellKey === activeKey && !editInputRef.current.dataset.hiddenInput
+        ? editInputRef.current.value
+        : undefined
+    ) ?? draft?.value ?? editValue ?? '';
+    editDraftRef.current = null;
+    if (editInputRef.current?.dataset?.cellKey === activeKey) {
+      editInputRef.current.value = '';
+    }
 
     setPendingDisplayValues((prev) => ({ ...prev, [activeKey]: nextValue }));
     rememberPendingScheduleDraft(currentYear, currentMonth, activeKey, nextValue, { source: 'context-menu-edit-commit' });
@@ -2190,7 +2204,19 @@ export default function ShockwaveView({
   ]);
 
   const invalidateCellSavesForPayload = useCallback((payload) => {
-    invalidateScheduleCellSaveVersions(cellSaveVersionRef.current, payload);
+    const entries = Array.isArray(payload) ? payload : (payload ? [payload] : []);
+    invalidateScheduleCellSaveVersions(cellSaveVersionRef.current, entries);
+    entries.forEach((item) => {
+      if (!item) return;
+      const key = item.key || `${item.week_index}-${item.day_index}-${item.row_index}-${item.col_index}`;
+      if (!key || key.includes('undefined')) return;
+      if (editDraftRef.current?.key === key && !editDraftRef.current.dirty) {
+        editDraftRef.current = null;
+      }
+      if (editInputRef.current?.dataset?.cellKey === key && editInputRef.current.dataset.hiddenInput) {
+        editInputRef.current.value = '';
+      }
+    });
   }, []);
 
   useEffect(() => {

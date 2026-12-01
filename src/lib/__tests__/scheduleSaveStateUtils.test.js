@@ -348,4 +348,36 @@ describe('schedule save state helpers', () => {
       'Hangul/English mode toggle keys must not prematurely trigger cell edit mode'
     );
   });
+
+  it('prevents hidden cell input and clean context-menu commits from reverting an immediately changed prescription', () => {
+    const cellSrc = fs.readFileSync(
+      new URL('../../components/shockwave/ShockwaveScheduleCell.jsx', import.meta.url),
+      'utf8'
+    );
+    const shockwaveViewSrc = fs.readFileSync(
+      new URL('../../components/shockwave/ShockwaveView.jsx', import.meta.url),
+      'utf8'
+    );
+
+    assert.equal(
+      cellSrc.includes('if (isEditing || ((isImePreview || hasDirtyDraft) && blurValue && blurValue.trim()))'),
+      true,
+      'hidden input blur must not re-run handleCellSave when there is no active edit or dirty draft'
+    );
+    assert.equal(
+      shockwaveViewSrc.includes('editDraftRef.current = { key, value: newContent, dirty: false };'),
+      false,
+      'handleCellSave must not leave a post-save draft object that triggers context-menu re-saves'
+    );
+    assert.equal(
+      shockwaveViewSrc.includes('if (!shouldCommit && !String(nextValue || \'\').trim()) return null;'),
+      false,
+      'commitCurrentEditForContextMenu must never re-commit an already-saved cell on right-click'
+    );
+    assert.equal(
+      shockwaveViewSrc.includes('memos: effectiveMemos,'),
+      true,
+      'useSchedulerAutoText and prescription actions must read optimistic effectiveMemos'
+    );
+  });
 });
