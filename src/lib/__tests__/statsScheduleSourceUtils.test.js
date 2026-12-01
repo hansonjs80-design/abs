@@ -365,6 +365,31 @@ describe('stats schedule source utilities', () => {
     });
 
     assert.equal(Object.values(memoMap).some((cell) => cell?.content === '6281/이지운60'), false);
+
+    const activeChangedPrescriptionMap = buildScheduleMemoMapForStats([
+      {
+        year,
+        month,
+        week_index: weekIndex,
+        day_index: dayIndex,
+        row_index: 29,
+        col_index: 0,
+        content: '6281/이지운60(1)',
+        bg_color: TREATMENT_COMPLETE_BG,
+        prescription: '30분',
+        merge_span: { rowSpan: 1, colSpan: 1, mergedInto: null },
+        updated_at: '2026-07-21T00:05:00.000Z',
+      },
+    ], {
+      year,
+      month,
+      settings,
+    });
+
+    assert.equal(
+      Object.values(activeChangedPrescriptionMap).some((cell) => cell?.prescription === '30분'),
+      true
+    );
   });
 
   it('does not count stale covered duplicate cells as extra stats rows', () => {

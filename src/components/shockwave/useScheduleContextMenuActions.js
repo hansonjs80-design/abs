@@ -20,6 +20,7 @@ import {
 } from '../../lib/scheduleReservationGroupUtils';
 import {
   extractDoseTagFromPrescription,
+  get4060PrescriptionFromContent,
   getActionDoseTagFromPrescription,
   updateDoseTagForPrescriptionContent,
 } from '../../lib/schedulerContentFormat';
@@ -70,6 +71,7 @@ export default function useScheduleContextMenuActions({
   applyImmediateCellDisplay,
   applyImmediateMergeSpan,
   clearImmediateCellDisplay,
+  invalidateCellSavesForPayload,
   settings,
 }) {
   const saveDebounceRef = useRef({ timer: null, pending: new Map(), undoMemos: null });
@@ -317,7 +319,10 @@ export default function useScheduleContextMenuActions({
         const doseNumber = hasActionDoseTag
           ? action.doseTag
           : getActionDoseTagFromPrescription(prescriptionValue, prescriptionScheduleSettings?.doseTags || {});
-        const previousDoseTag = prescriptionScheduleSettings?.doseTags?.[memo.prescription] || extractDoseTagFromPrescription(memo.prescription);
+        const previousDoseTag = prescriptionScheduleSettings?.doseTags?.[memo.prescription]
+          || extractDoseTagFromPrescription(memo.prescription)
+          || get4060PrescriptionFromContent(updatedContent)?.match(/(\d{2,3})/)?.[1]
+          || '';
         const scheduleSlotMinutes = getPrescriptionActionSlotMinutes(settings);
         const currentMergeSpan = pendingMergeSpans?.[key] || memo.merge_span || { rowSpan: 1, colSpan: 1, mergedInto: null };
         const shouldUnmergeSingleSlot = shouldUnmergeSingleSlotPrescription({
@@ -386,6 +391,7 @@ export default function useScheduleContextMenuActions({
             content: updatedContent,
             bgColor: memo.bg_color || null,
             prescription: prescriptionValue,
+            preservePrescription: Boolean(prescriptionValue),
             bodyPart: memo.body_part || null,
             mergeSpan: memo.merge_span,
             durationMinutesMap: prescriptionScheduleSettings?.durationMinutesMap || {},
@@ -468,6 +474,7 @@ export default function useScheduleContextMenuActions({
               prescription: prescriptionValue || null,
               body_part: memo.body_part || null,
             };
+            invalidateCellSavesForPayload?.([fallbackPayload]);
             applyImmediateCellDisplay?.(fallbackPayload, { keepContextMenuOpen: Boolean(contextMenu) });
             mergeSchedulePayloadIntoPendingContextSaves(saveDebounceRef.current.pending, fallbackPayload);
             updateContextMemoSnapshot(key, memo, {
@@ -485,6 +492,7 @@ export default function useScheduleContextMenuActions({
 
       if (payloadByKey.size > 0) {
         const payload = Array.from(payloadByKey.values());
+        invalidateCellSavesForPayload?.(payload);
         mergeSchedulePayloadIntoPendingContextSaves(saveDebounceRef.current.pending, payload);
         applyImmediateCellDisplay?.(payload, { keepContextMenuOpen: Boolean(contextMenu) });
         applyImmediateMergeSpan?.(payload);
@@ -1193,6 +1201,7 @@ export default function useScheduleContextMenuActions({
     applyImmediateCellDisplay,
     applyImmediateMergeSpan,
     clearImmediateCellDisplay,
+    invalidateCellSavesForPayload,
     settings,
   ]);
 }

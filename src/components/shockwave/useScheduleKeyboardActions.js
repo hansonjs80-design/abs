@@ -10,6 +10,7 @@ import {
   stepVisitShortcutInputValue,
 } from '../../lib/schedulerUtils';
 import {
+  get4060PrescriptionFromContent,
   getActionDoseTagFromPrescription,
   updateDoseTagForPrescriptionContent,
 } from '../../lib/schedulerContentFormat';
@@ -104,6 +105,7 @@ export default function useScheduleKeyboardActions({
   getDefaultReservationTime,
   handleOpenBodyPartMenu,
   handleOpenMemoMenu,
+  invalidateCellSavesForPayload,
   onSelectionMoved,
 }) {
   // ── refs로 최신 값 추적 (연속 키 입력 시 stale closure 방지) ──
@@ -122,6 +124,7 @@ export default function useScheduleKeyboardActions({
   const applyCellDisplayRef = useRef(applyImmediateCellDisplay);
   const applyMergeSpanRef = useRef(applyImmediateMergeSpan);
   const clearCellDisplayRef = useRef(clearImmediateCellDisplay);
+  const invalidateSavesRef = useRef(invalidateCellSavesForPayload);
   const timeDebounceRef = useRef({ timer: null, pending: new Map() });
   const visitDebounceRef = useRef({ timer: null, pending: new Map() });
 
@@ -143,6 +146,7 @@ export default function useScheduleKeyboardActions({
   useEffect(() => { applyCellDisplayRef.current = applyImmediateCellDisplay; }, [applyImmediateCellDisplay]);
   useEffect(() => { applyMergeSpanRef.current = applyImmediateMergeSpan; }, [applyImmediateMergeSpan]);
   useEffect(() => { clearCellDisplayRef.current = clearImmediateCellDisplay; }, [clearImmediateCellDisplay]);
+  useEffect(() => { invalidateSavesRef.current = invalidateCellSavesForPayload; }, [invalidateCellSavesForPayload]);
 
   // 디바운스 cleanup
   useEffect(() => {
@@ -492,7 +496,10 @@ export default function useScheduleKeyboardActions({
         const stableContent = latestPending[key] !== undefined ? String(latestPending[key]) : (memo.content || '');
         if (!stableContent) continue;
 
-        const previousDoseTag = prescriptionScheduleSettings.doseTags?.[memo.prescription] || memo.prescription?.match(/(\d{2,3})/)?.[1] || '';
+        const previousDoseTag = prescriptionScheduleSettings.doseTags?.[memo.prescription]
+          || memo.prescription?.match(/(\d{2,3})/)?.[1]
+          || get4060PrescriptionFromContent(stableContent)?.match(/(\d{2,3})/)?.[1]
+          || '';
         const updatedContent = updateDoseTagForPrescriptionContent(
           stableContent,
           doseTag,
@@ -529,6 +536,7 @@ export default function useScheduleKeyboardActions({
           if (unmergePayload.ok) {
             const undoSnapshot = buildSnapshotRef.current(unmergePayload.affectedKeys);
             addUndoMemos(undoSnapshot);
+            invalidateSavesRef.current?.(unmergePayload.payload);
             applyCellDisplayRef.current?.(unmergePayload.payload);
             applyMergeSpanRef.current?.(unmergePayload.payload);
             applyPayloadToLatestRefs(unmergePayload.payload);
@@ -559,6 +567,7 @@ export default function useScheduleKeyboardActions({
             content: updatedContent,
             bgColor: memo.bg_color || null,
             prescription: targetPrescription,
+            preservePrescription: Boolean(targetPrescription),
             bodyPart: memo.body_part || null,
             mergeSpan: pendingMergeSpansRef.current?.[key] || memo.merge_span,
             durationMinutesMap: prescriptionScheduleSettings.durationMinutesMap,
@@ -571,6 +580,7 @@ export default function useScheduleKeyboardActions({
         if (manualTherapyMerge.ok) {
           const undoSnapshot = buildSnapshotRef.current(manualTherapyMerge.affectedKeys);
           addUndoMemos(undoSnapshot);
+          invalidateSavesRef.current?.(manualTherapyMerge.payload);
           applyCellDisplayRef.current?.(manualTherapyMerge.payload);
           applyMergeSpanRef.current?.(manualTherapyMerge.payload);
           applyPayloadToLatestRefs(manualTherapyMerge.payload);
@@ -606,6 +616,7 @@ export default function useScheduleKeyboardActions({
           if (unmergePayload.ok) {
             const undoSnapshot = buildSnapshotRef.current(unmergePayload.affectedKeys);
             addUndoMemos(undoSnapshot);
+            invalidateSavesRef.current?.(unmergePayload.payload);
             applyCellDisplayRef.current?.(unmergePayload.payload);
             applyMergeSpanRef.current?.(unmergePayload.payload);
             applyPayloadToLatestRefs(unmergePayload.payload);
@@ -645,6 +656,7 @@ export default function useScheduleKeyboardActions({
           body_part: memo.body_part || null,
         };
         addUndoMemos(undoSnapshot);
+        invalidateSavesRef.current?.([fallbackPayload]);
         applyCellDisplayRef.current?.(fallbackPayload, { keepContextMenuOpen: Boolean(contextMenu) });
         applyPayloadToLatestRefs([fallbackPayload]);
         updateOpenContextMenuSnapshotFromPayload(fallbackPayload);

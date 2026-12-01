@@ -198,6 +198,11 @@ export function isInactiveLegacyManualDoseScheduleItem(item, config = {}) {
   const activePrescriptionSet = getActiveSchedulerPrescriptionSet(config);
   if (activePrescriptionSet.size === 0) return false;
 
+  const prescription = String(item?.prescription || '').trim();
+  if (prescription && activePrescriptionSet.has(prescription)) {
+    return false;
+  }
+
   const content = String(item?.content || '').trim();
   const configuredDoseTag = getConfiguredDoseTagFromContent(content, config?.doseTags || {});
   if (configuredDoseTag) return false;
@@ -207,7 +212,6 @@ export function isInactiveLegacyManualDoseScheduleItem(item, config = {}) {
     return true;
   }
 
-  const prescription = String(item?.prescription || '').trim();
   if (/^(?:40|60)분$/u.test(prescription) && !activePrescriptionSet.has(prescription)) {
     return true;
   }

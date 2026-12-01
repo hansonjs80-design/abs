@@ -10,7 +10,11 @@ import {
   isShockwaveCalendarCellVisible,
   mapShockwaveScheduleItemToVisibleMonth,
 } from '../lib/shockwaveScheduleDateMapping';
-import { wasShockwaveScheduleItemDeletedAfter } from '../lib/scheduleDraftIdentityUtils';
+import {
+  rememberDeletedShockwaveScheduleItem,
+  removeDeletedShockwaveScheduleItem,
+  wasShockwaveScheduleItemDeletedAfter,
+} from '../lib/scheduleDraftIdentityUtils';
 import {
   getPrescriptionScheduleSettings,
   isInactiveLegacyManualDoseScheduleItem,
@@ -41,12 +45,10 @@ import {
 } from '../lib/scheduleHiddenCellRelocationUtils';
 import {
   getPendingDraftId,
+  nextScheduleMutationTimestamp,
   readDeletedScheduleDrafts,
   readPendingScheduleDrafts,
-  rememberDeletedScheduleDraft,
-  removeDeletedScheduleDraft,
   shockwaveScheduleScrollMemory,
-  wasScheduleDraftDeletedAfter,
 } from '../lib/schedulerUtils';
 import { saveMonthlyTherapistConfigs } from '../lib/monthlyTherapistPersistence';
 import { buildShinjangSprayDefaultTherapists } from '../lib/shinjangSprayStatsUtils';
@@ -2906,8 +2908,9 @@ export function ScheduleProvider({ children }) {
   }, [checkScheduleServerUpdates, refreshCurrentScheduleFromServer]);
 
   // 충격파 스케줄 저장
-  const saveShockwaveMemo = useCallback(async (year, month, weekIndex, dayIndex, rowIndex, colIndex, content, bg_color, merge_span, prescription, body_part) => {
+  const saveShockwaveMemo = useCallback(async (year, month, weekIndex, dayIndex, rowIndex, colIndex, content, bg_color, merge_span, prescription, body_part, options = {}) => {
     const key = `${weekIndex}-${dayIndex}-${rowIndex}-${colIndex}`;
+    const effectiveActionTimestamp = Number(options?.actionTimestamp) || nextScheduleMutationTimestamp();
     return enqueueShockwaveWrite([key], async () => {
       const previousMemo = shockwaveMemosRef.current[key];
       let writeStartedAtMs = 0;
@@ -2923,7 +2926,7 @@ export function ScheduleProvider({ children }) {
         visibleWriteItem,
         year,
         month,
-        writeStartedAtMs
+        effectiveActionTimestamp
       );
       const isWriteStillCurrent = () => {
         if (wasDeletedAfterWriteStarted()) return false;
@@ -2934,8 +2937,9 @@ export function ScheduleProvider({ children }) {
       };
       try {
       const optimisticMemo = shockwaveMemosRef.current[key] || {};
-      const nowStr = new Date().toISOString();
-      writeStartedAtMs = new Date(nowStr).getTime();
+      const writeStampMs = nextScheduleMutationTimestamp();
+      const nowStr = new Date(writeStampMs).toISOString();
+      writeStartedAtMs = writeStampMs;
       let upsertData = {
         year, month, week_index: weekIndex, day_index: dayIndex, row_index: rowIndex, col_index: colIndex,
         content: content !== undefined ? content : optimisticMemo.content,
@@ -2958,7 +2962,9 @@ export function ScheduleProvider({ children }) {
       }
 
       if (shouldKeepShockwaveMemo(canonicalUpsertData)) {
-        removeDeletedScheduleDraft(canonicalUpsertData.year, canonicalUpsertData.month, canonicalKey);
+        removeDeletedShockwaveScheduleItem(upsertData, year, month);
+      } else if (!wasDeletedAfterWriteStarted()) {
+        rememberDeletedShockwaveScheduleItem(upsertData, year, month, effectiveActionTimestamp);
       }
 
       setShockwaveMemos(prev => {
@@ -2980,7 +2986,6 @@ export function ScheduleProvider({ children }) {
           .eq('col_index', canonicalUpsertData.col_index);
 
         if (error) throw error;
-        rememberDeletedScheduleDraft(canonicalUpsertData.year, canonicalUpsertData.month, canonicalKey);
         savedCanonicalMemo = canonicalUpsertData;
       } else {
         [canonicalUpsertData] = await protectExistingScheduleContent([canonicalUpsertData], { [canonicalKey]: optimisticMemo });
@@ -3077,7 +3082,8 @@ export function ScheduleProvider({ children }) {
   // 다중 셀 동시 업데이트 (병합/병합해제 등)
   const saveShockwaveMemosBulk = useCallback(async (memosArray, options = {}) => {
     if (!memosArray || memosArray.length === 0) return true;
-    const { deferStatsSync = false, skipStatsSync = false, shouldApplyClientState } = options || {};
+    const { deferStatsSync = false, skipStatsSync = false, shouldApplyClientState, actionTimestamp } = options || {};
+    const effectiveActionTimestamp = Number(actionTimestamp) || nextScheduleMutationTimestamp();
     const targetKeys = memosArray.map((item) => `${item.week_index}-${item.day_index}-${item.row_index}-${item.col_index}`);
 
     return enqueueShockwaveWrite(targetKeys, async () => {
@@ -3096,9 +3102,9 @@ export function ScheduleProvider({ children }) {
           sourceItem &&
           wasShockwaveScheduleItemDeletedAfter(
             sourceItem.visibleItem,
-            currentYear,
-            currentMonth,
-            writeStartedAtMs
+            sourceItem.visibleItem.year ?? currentYear,
+            sourceItem.visibleItem.month ?? currentMonth,
+            effectiveActionTimestamp
           )
         ) {
           return false;
@@ -3110,13 +3116,18 @@ export function ScheduleProvider({ children }) {
       };
 
       try {
-      const nowStr = new Date().toISOString();
-      writeStartedAtMs = new Date(nowStr).getTime();
+      const writeStampMs = nextScheduleMutationTimestamp();
+      const nowStr = new Date(writeStampMs).toISOString();
+      writeStartedAtMs = writeStampMs;
       const currentMemosSnapshot = shockwaveMemosRef.current;
       const writeMemosArray = memosArray.filter((item) => {
         const canonicalItem = canonicalizeShockwaveScheduleItemDate(item);
-        const canonicalKey = `${canonicalItem.week_index}-${canonicalItem.day_index}-${canonicalItem.row_index}-${canonicalItem.col_index}`;
-        const hasActiveDelete = wasScheduleDraftDeletedAfter(canonicalItem.year, canonicalItem.month, canonicalKey, writeStartedAtMs);
+        const hasActiveDelete = wasShockwaveScheduleItemDeletedAfter(
+          item,
+          item.year ?? currentYear,
+          item.month ?? currentMonth,
+          effectiveActionTimestamp
+        );
         return !hasActiveDelete ||
           isIntentionalClearScheduleItem(canonicalItem) ||
           !shouldKeepShockwaveMemo(canonicalItem);
@@ -3124,9 +3135,14 @@ export function ScheduleProvider({ children }) {
       if (writeMemosArray.length === 0) return true;
       writeMemosArray.forEach((item) => {
         const canonicalItem = canonicalizeShockwaveScheduleItemDate(item);
-        const canonicalKey = `${canonicalItem.week_index}-${canonicalItem.day_index}-${canonicalItem.row_index}-${canonicalItem.col_index}`;
-        if (shouldKeepShockwaveMemo(canonicalItem)) {
-          removeDeletedScheduleDraft(canonicalItem.year, canonicalItem.month, canonicalKey);
+        const itemYear = item.year ?? currentYear;
+        const itemMonth = item.month ?? currentMonth;
+        if (isIntentionalClearScheduleItem(canonicalItem)) {
+          if (!wasShockwaveScheduleItemDeletedAfter(item, itemYear, itemMonth, effectiveActionTimestamp)) {
+            rememberDeletedShockwaveScheduleItem(item, itemYear, itemMonth, effectiveActionTimestamp);
+          }
+        } else if (shouldKeepShockwaveMemo(canonicalItem)) {
+          removeDeletedShockwaveScheduleItem(item, itemYear, itemMonth);
         }
       });
       const writeTargetKeys = writeMemosArray.map((item) => `${item.week_index}-${item.day_index}-${item.row_index}-${item.col_index}`);
@@ -3197,10 +3213,6 @@ export function ScheduleProvider({ children }) {
         if (error) throw error;
         data = upsertData || [];
       }
-      deletePayloads.forEach((item) => {
-        const key = `${item.week_index}-${item.day_index}-${item.row_index}-${item.col_index}`;
-        rememberDeletedScheduleDraft(item.year, item.month, key);
-      });
 
       const viewRelevantData = [
         ...data,

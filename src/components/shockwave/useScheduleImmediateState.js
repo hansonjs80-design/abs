@@ -289,7 +289,7 @@ export default function useScheduleImmediateState({ memos, setContextMenu, setEd
     entries.forEach((item) => {
       if (!isShockwaveScheduleItemVisibleInView(item, currentYear, currentMonth)) return;
       const key = getUpdateKey(item);
-      if (String(item.content ?? '').trim()) {
+      if (!isBlankExpectedItem(item)) {
         removeDeletedShockwaveScheduleItem(item, currentYear, currentMonth);
       }
       const override = { ...nextOverrides[key], content: String(item.content ?? '') };
@@ -420,7 +420,7 @@ export default function useScheduleImmediateState({ memos, setContextMenu, setEd
         }
       }
 
-      if (key in nextOverrides && (force || expectedMemoOverrideMatches(nextOverrides[key], expectedItem))) {
+      if (key in nextOverrides && expectedMemoOverrideMatches(nextOverrides[key], expectedItem)) {
         delete nextOverrides[key];
       }
     });
@@ -473,7 +473,7 @@ export default function useScheduleImmediateState({ memos, setContextMenu, setEd
           const expectedItem = expectedByKey.get(key);
           const hasMemo = Object.prototype.hasOwnProperty.call(memos || {}, key);
           if (!force && !memoMatchesExpectedItem(memos?.[key], expectedItem, hasMemo)) return;
-          if (key in next && (force || expectedMemoOverrideMatches(next[key], expectedItem))) {
+          if (key in next && expectedMemoOverrideMatches(next[key], expectedItem)) {
             delete next[key];
             changed = true;
           }

@@ -984,11 +984,19 @@ export default function useSchedulerAutoText({
         ...(Array.isArray(selected.prescriptions) ? selected.prescriptions : []),
       ].filter(Boolean)));
       const localPrescription = localSchedulerOption.latestPrescription || localSchedulerOption.prescription || '';
+      const selectedLatestPrescription = selected.latestPrescription || selected.prescription || '';
+      const shouldPreferLocalNamePart = Boolean(
+        localSchedulerOption.namePart &&
+        localPrescription &&
+        localPrescription !== selectedLatestPrescription
+      );
       selected = {
         ...selected,
         chartNumber: selected.chartNumber || localSchedulerOption.chartNumber || '',
         cleanName: selected.cleanName || localSchedulerOption.cleanName || '',
-        namePart: selected.namePart || localSchedulerOption.namePart || '',
+        namePart: shouldPreferLocalNamePart
+          ? localSchedulerOption.namePart
+          : (selected.namePart || localSchedulerOption.namePart || ''),
         prescription: localPrescription || selected.prescription,
         latestPrescription: localPrescription || selected.latestPrescription,
         latestBodyPart: localSchedulerOption.latestBodyPart || selected.latestBodyPart,
@@ -1054,9 +1062,12 @@ export default function useSchedulerAutoText({
       };
     }
 
-    let autoText = selected.chartNumber
-      ? `${selected.chartNumber}/${selected.namePart}`
+    const effectiveNamePart = shouldOmitSelectedPrescription
+      ? strip4060FromContent(selected.namePart)
       : selected.namePart;
+    let autoText = selected.chartNumber
+      ? `${selected.chartNumber}/${effectiveNamePart}`
+      : effectiveNamePart;
     if (!selected.doseTag && !userRemovedDoseTag && !shouldOmitSelectedPrescription) {
       const pureChartInput = /^\d+$/.test(rawNameForMatching.replace(/\(\d+\)$/, '').trim());
       if (!pureChartInput) {
@@ -1092,7 +1103,7 @@ export default function useSchedulerAutoText({
           || '';
         const baseMerge = buildMergeSpanWithMemoList(inheritedMergeSpan, getMemoListFromMergeSpan(inheritedMergeSpan));
         return {
-          text: withInlineNote(`${selected.chartNumber}/${selected.namePart}${explicitVisitSuffix || explicitNoteSuffix || `(${effectiveVisitCount})`}`),
+          text: withInlineNote(`${selected.chartNumber}/${effectiveNamePart}${explicitVisitSuffix || explicitNoteSuffix || `(${effectiveVisitCount})`}`),
           prescription: defaultPrescription,
           bodyPart: searchChart ? (defaultBodyPart || '') : defaultBodyPart,
           mergeSpan: buildMergeSpanWithBodyPartOptions(baseMerge, selected.bodyParts),
@@ -1101,7 +1112,7 @@ export default function useSchedulerAutoText({
       try {
         const dialogResult = await showAutoFillDialog({
           chartNumber: selected.chartNumber,
-          namePart: selected.namePart,
+          namePart: effectiveNamePart,
           cleanName: selected.cleanName,
           visitCount: effectiveVisitCount,
           prescription: finalAutoPrescription || '',

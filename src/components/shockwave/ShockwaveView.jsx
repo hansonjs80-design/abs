@@ -112,11 +112,10 @@ import {
   TREATMENT_CANCEL_BG,
   SCHEDULER_HOLIDAY_BG,
   getShockwaveScheduleScrollKey,
+  nextScheduleMutationTimestamp,
   rememberDeletedScheduleDraft,
   rememberPendingScheduleDraft,
-  removeDeletedScheduleDraft,
   removePendingScheduleDraft,
-  wasScheduleDraftDeletedAfter,
   normalizeSchedulerVisitSuffix,
   getSchedulerVisitInputValue,
   applyVisitCountToSchedulerContent,
@@ -128,6 +127,11 @@ import {
   getNonVisitParentheticalSuffix,
   getScheduleDisplaySlotMinutes,
 } from '../../lib/schedulerUtils';
+import {
+  rememberDeletedShockwaveScheduleItem,
+  removeDeletedShockwaveScheduleItem,
+  wasShockwaveScheduleItemDeletedAfter,
+} from '../../lib/scheduleDraftIdentityUtils';
 import { normalizeLoadedScheduleMonthKey } from '../../lib/scheduleMonthLoadUtils';
 import { buildReservationChangeWarnings, notifyLatestReservationWarnings, replaceReservationWarnings, prepareReservationPayload } from '../../lib/scheduleReservationWarningUtils';
 import ReservationWarningDialog from './ReservationWarningDialog';
@@ -968,6 +972,34 @@ export default function ShockwaveView({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [contextMenu, isContextMenuTarget, setSelectedCell, setSelectedKeys]);
 
+  const prepareCellUndo = useCallback((payload) => {
+    const entries = Array.isArray(payload) ? payload : (payload ? [payload] : []);
+    if (entries.length === 0) return;
+
+    invalidateScheduleCellSaveVersions(cellSaveVersionRef.current, entries);
+    entries.forEach((item) => {
+      if (!item) return;
+      const key = item.key || `${item.week_index}-${item.day_index}-${item.row_index}-${item.col_index}`;
+      if (key && !key.includes('undefined')) {
+        supersededScheduleDraftsRef.current.delete(key);
+        removePendingScheduleDraft(item.year ?? currentYear, item.month ?? currentMonth, key);
+      }
+      const mergeSpan = item.merge_span || item.mergeSpan;
+      const hasRestoredValue = Boolean(
+        String(item.content ?? '').trim() ||
+        item.bg_color ||
+        String(item.prescription ?? '').trim() ||
+        String(item.body_part ?? '').trim() ||
+        mergeSpan?.mergedInto ||
+        (mergeSpan?.rowSpan || 1) > 1 ||
+        (mergeSpan?.colSpan || 1) > 1
+      );
+      if (hasRestoredValue) {
+        removeDeletedShockwaveScheduleItem(item, currentYear, currentMonth);
+      }
+    });
+  }, [currentMonth, currentYear]);
+
   const {
     buildMemoSnapshotForKeys,
     doUndo,
@@ -980,6 +1012,7 @@ export default function ShockwaveView({
     currentYear,
     memos,
     onSaveMemo: queuedOnSaveMemo,
+    onUndoPayloadStart: prepareCellUndo,
     pendingDisplayValues,
     saveShockwaveMemosBulk: queuedSaveShockwaveMemosBulk,
     setContextMenu,
@@ -1351,6 +1384,7 @@ export default function ShockwaveView({
   const handleCellDoubleClick = useCallback((e, w, d, r, c, content) => {
     selectSingleCell({ w, d, r, c });
     const key = cellKey(w, d, r, c);
+    supersededScheduleDraftsRef.current.delete(key);
     prepareDefaultEditMerge(w, d, r, c, content);
     
     let offset = content?.length || 0;
@@ -1417,8 +1451,21 @@ export default function ShockwaveView({
     }
     const saveVersion = (cellSaveVersionRef.current[key] || 0) + 1;
     cellSaveVersionRef.current[key] = saveVersion;
-    const saveStartedAt = Date.now();
-    const wasDeletedAfterSaveStarted = () => wasScheduleDraftDeletedAfter(currentYear, currentMonth, key, saveStartedAt);
+    const saveStartedAt = nextScheduleMutationTimestamp();
+    const visibleSaveItem = {
+      year: currentYear,
+      month: currentMonth,
+      week_index: w,
+      day_index: d,
+      row_index: r,
+      col_index: c,
+    };
+    const wasDeletedAfterSaveStarted = () => wasShockwaveScheduleItemDeletedAfter(
+      visibleSaveItem,
+      currentYear,
+      currentMonth,
+      saveStartedAt
+    );
     const isSaveVersionCurrent = () => cellSaveVersionRef.current[key] === saveVersion;
     if (editDraftRef.current?.key === key) {
       editDraftRef.current = null;
@@ -1493,6 +1540,27 @@ export default function ShockwaveView({
     let newContent = normalizeSchedulerVisitSuffix(
       normalize4060StarOrder(typeof result === 'string' ? result : (result?.text || ''))
     );
+    if (forcedPrescription !== undefined) {
+      const targetDoseTag = getActionDoseTagFromPrescription(
+        forcedPrescription,
+        prescriptionScheduleSettings.doseTags
+      );
+      const resultPrescription = String(result?.prescription || oldPrescription || '').trim();
+      const previousDoseTag = prescriptionScheduleSettings.doseTags?.[resultPrescription]
+        || resultPrescription.match(/(\d{2,3})/)?.[1]
+        || get4060PrescriptionFromContent(newContent)?.match(/(\d{2,3})/)?.[1]
+        || '';
+      newContent = normalizeSchedulerVisitSuffix(
+        normalize4060StarOrder(
+          updateDoseTagForPrescriptionContent(
+            newContent,
+            targetDoseTag,
+            previousDoseTag,
+            prescriptionScheduleSettings.doseTags
+          )
+        )
+      );
+    }
     if (editInputRef.current?.dataset?.cellKey === key) {
       editInputRef.current.value = newContent;
       setEditValue(newContent);
@@ -1507,8 +1575,20 @@ export default function ShockwaveView({
         cellReservationTime
       )
     );
-    const resultMergeSpanWithTime = result?.mergeSpan
-      ? withCellReservationTime(result.mergeSpan)
+    const effectiveResultMergeSpan = (
+      forcedPrescription !== undefined &&
+      result?.mergeSpan &&
+      forcedPrescription !== String(result?.prescription || '').trim()
+    )
+      ? {
+          rowSpan: 1,
+          colSpan: 1,
+          mergedInto: null,
+          ...(result.mergeSpan.meta ? { meta: result.mergeSpan.meta } : {}),
+        }
+      : result?.mergeSpan;
+    const resultMergeSpanWithTime = effectiveResultMergeSpan
+      ? withCellReservationTime(effectiveResultMergeSpan)
       : undefined;
     const defaultEditMergeSpanWithTime = defaultEditMergeSpan
       ? withCellReservationTime(defaultEditMergeSpan)
@@ -1522,8 +1602,21 @@ export default function ShockwaveView({
 
     // 이름에 도수치료 숫자 패턴이 있으면 해당 처방을 자동 설정 (처방 강제지정이 없을 때만)
     if (forcedPrescription === undefined) {
-      const autoDosePrescription = getPrescriptionFromConfiguredDoseTag(settings, currentYear, currentMonth, newContent)
-        || get4060PrescriptionFromContent(newContent);
+      const configuredDosePrescription = getPrescriptionFromConfiguredDoseTag(settings, currentYear, currentMonth, newContent);
+      const legacyDosePrescription = get4060PrescriptionFromContent(newContent);
+      const activeLegacyDosePrescription = legacyDosePrescription &&
+        prescriptionScheduleSettings.schedulerPrescriptions.all.includes(legacyDosePrescription)
+        ? legacyDosePrescription
+        : '';
+      const userTypedDoseTag = Boolean(
+        getPrescriptionFromConfiguredDoseTag(settings, currentYear, currentMonth, immediateContent) ||
+        get4060PrescriptionFromContent(immediateContent)
+      );
+      const autoDosePrescription = configuredDosePrescription || (
+        (!hasPrescriptionResult || !newPrescription || userTypedDoseTag)
+          ? activeLegacyDosePrescription
+          : ''
+      );
       if (autoDosePrescription) {
         newPrescription = autoDosePrescription;
       } else if (
@@ -1587,7 +1680,12 @@ export default function ShockwaveView({
     const manualTherapyMerge = buildManualTherapyAutoMergePayload({
       key, memos: effectiveMemos, pendingMergeSpans, currentYear, currentMonth,
       rowCount: baseTimeSlots.length, content: newContent, bgColor: targetBgColor,
-      prescription: finalPrescription, bodyPart: newBodyPart,
+      prescription: finalPrescription,
+      preservePrescription: Boolean(
+        finalPrescription &&
+        prescriptionScheduleSettings.schedulerPrescriptions.all.includes(finalPrescription)
+      ),
+      bodyPart: newBodyPart,
       mergeSpan: newMergeSpan || withCellReservationTime(oldMergeSpan),
       durationMinutesMap: prescriptionScheduleSettings.durationMinutesMap,
       doseTags: prescriptionScheduleSettings.doseTags,
@@ -1690,11 +1788,11 @@ export default function ShockwaveView({
         type: 'bulk-edit',
         oldMemos: buildMemoSnapshotForKeys(undoKeys, { includePendingDisplay: false }),
       });
-      const success = await queuedSaveShockwaveMemosBulk(combinedPayload);
+      const success = await queuedSaveShockwaveMemosBulk(combinedPayload, { actionTimestamp: saveStartedAt });
       if (wasDeletedAfterSaveStarted() || !isSaveVersionCurrent()) return;
       if (success) {
         removePendingScheduleDraft(currentYear, currentMonth, key);
-        removeDeletedScheduleDraft(currentYear, currentMonth, key);
+        combinedPayload.forEach((item) => removeDeletedShockwaveScheduleItem(item, currentYear, currentMonth));
         clearImmediateCellDisplay(combinedPayload);
       } else {
         rememberPendingScheduleDraft(currentYear, currentMonth, key, newContent);
@@ -1749,12 +1847,19 @@ export default function ShockwaveView({
           type: 'bulk-edit',
           oldMemos: buildMemoSnapshotForKeys(undoKeys, { includePendingDisplay: false }),
         });
-        const success = await queuedSaveShockwaveMemosBulk(combinedPayload);
+        const success = await queuedSaveShockwaveMemosBulk(combinedPayload, { actionTimestamp: saveStartedAt });
         if (wasDeletedAfterSaveStarted() || !isSaveVersionCurrent()) return;
         if (success) {
           undoKeys.forEach((undoKey) => {
             removePendingScheduleDraft(currentYear, currentMonth, undoKey);
-            removeDeletedScheduleDraft(currentYear, currentMonth, undoKey);
+            const [uw, ud, ur, uc] = String(undoKey).split('-').map(Number);
+            if ([uw, ud, ur, uc].every(Number.isFinite)) {
+              removeDeletedShockwaveScheduleItem(
+                { year: currentYear, month: currentMonth, week_index: uw, day_index: ud, row_index: ur, col_index: uc },
+                currentYear,
+                currentMonth
+              );
+            }
           });
           clearImmediateCellDisplay(combinedPayload);
         } else {
@@ -1833,17 +1938,16 @@ export default function ShockwaveView({
         });
         payload.forEach((item) => {
           const draftKey = `${item.week_index}-${item.day_index}-${item.row_index}-${item.col_index}`;
-          rememberDeletedScheduleDraft(currentYear, currentMonth, draftKey);
+          rememberDeletedShockwaveScheduleItem(item, currentYear, currentMonth, saveStartedAt);
           cellSaveVersionRef.current[draftKey] = (cellSaveVersionRef.current[draftKey] || 0) + 1;
           removePendingScheduleDraft(currentYear, currentMonth, draftKey);
         });
-        const success = await queuedSaveShockwaveMemosBulk(combinedPayload);
+        const success = await queuedSaveShockwaveMemosBulk(combinedPayload, { actionTimestamp: saveStartedAt });
         if (success) {
           clearImmediateCellDisplay(combinedPayload, { force: true });
         } else {
           payload.forEach((item) => {
-            const draftKey = `${item.week_index}-${item.day_index}-${item.row_index}-${item.col_index}`;
-            removeDeletedScheduleDraft(currentYear, currentMonth, draftKey);
+            removeDeletedShockwaveScheduleItem(item, currentYear, currentMonth);
           });
           rememberPendingScheduleDraft(currentYear, currentMonth, key, '');
           const errMsg = window.lastDbError?.message || window.lastDbError?.error_description || (typeof window.lastDbError === 'string' ? window.lastDbError : '') || '상세 에러 없음';
@@ -1892,11 +1996,11 @@ export default function ShockwaveView({
         type: 'bulk-edit',
         oldMemos: buildMemoSnapshotForKeys(undoKeys, { includePendingDisplay: false }),
       });
-      const success = await queuedSaveShockwaveMemosBulk(combinedPayload);
+      const success = await queuedSaveShockwaveMemosBulk(combinedPayload, { actionTimestamp: saveStartedAt });
       if (wasDeletedAfterSaveStarted() || !isSaveVersionCurrent()) return;
       if (success) {
         removePendingScheduleDraft(currentYear, currentMonth, key);
-        removeDeletedScheduleDraft(currentYear, currentMonth, key);
+        combinedPayload.forEach((item) => removeDeletedShockwaveScheduleItem(item, currentYear, currentMonth));
         clearImmediateCellDisplay(combinedPayload);
       } else {
         rememberPendingScheduleDraft(currentYear, currentMonth, key, newContent);
@@ -1948,11 +2052,11 @@ export default function ShockwaveView({
       });
     }
     if (!newContent.trim()) {
-      rememberDeletedScheduleDraft(currentYear, currentMonth, key);
+      rememberDeletedShockwaveScheduleItem(singleCellPayload[0], currentYear, currentMonth, saveStartedAt);
       removePendingScheduleDraft(currentYear, currentMonth, key);
     }
     const success = reservationGroupBreakBatch?.payload?.length
-      ? await queuedSaveShockwaveMemosBulk(finalSinglePayload)
+      ? await queuedSaveShockwaveMemosBulk(finalSinglePayload, { actionTimestamp: saveStartedAt })
       : await queuedOnSaveMemo(
           currentYear,
           currentMonth,
@@ -1964,18 +2068,19 @@ export default function ShockwaveView({
           forcedBgColor !== undefined ? forcedBgColor : undefined,
           finalMergeSpanWithTime,
           finalPrescription,
-          finalBodyPart
+          finalBodyPart,
+          { actionTimestamp: saveStartedAt }
         );
     if (wasDeletedAfterSaveStarted() || !isSaveVersionCurrent()) return;
     if (success) {
       removePendingScheduleDraft(currentYear, currentMonth, key);
       if (newContent.trim()) {
-        removeDeletedScheduleDraft(currentYear, currentMonth, key);
+        removeDeletedShockwaveScheduleItem(singleCellPayload[0], currentYear, currentMonth);
       } else {
         clearImmediateCellDisplay(finalSinglePayload, { force: true });
       }
     } else {
-      if (!newContent.trim()) removeDeletedScheduleDraft(currentYear, currentMonth, key);
+      if (!newContent.trim()) removeDeletedShockwaveScheduleItem(singleCellPayload[0], currentYear, currentMonth);
       rememberPendingScheduleDraft(currentYear, currentMonth, key, newContent);
     }
     // pendingDisplayValues는 즉시 삭제하지 않음.
@@ -1985,7 +2090,7 @@ export default function ShockwaveView({
       const errMsg = window.lastDbError?.message || window.lastDbError?.error_description || (typeof window.lastDbError === 'string' ? window.lastDbError : '') || '상세 에러 없음';
       addToast(`저장 실패 (${errMsg})`, 'error');
     }
-  }, [editValue, currentYear, currentMonth, settings, memos, effectiveMemos, pendingMergeSpans, pendingDisplayValues, baseTimeSlots.length, queuedOnSaveMemo, addToast, buildSchedulerAutoText, confirmScheduleReservationWarnings, recordUndo, buildMemoSnapshotForKeys, queuedSaveShockwaveMemosBulk, applyImmediateCellDisplay, applyImmediateMergeSpan, clearImmediateCellDisplay, cellKey, setPendingDisplayValues, prescriptionScheduleSettings.doseTags, prescriptionScheduleSettings.durationMinutesMap, getDefaultEditingMergeSpanForKey, getDefaultReservationTime]);
+  }, [editValue, currentYear, currentMonth, settings, memos, effectiveMemos, pendingMergeSpans, pendingDisplayValues, baseTimeSlots.length, queuedOnSaveMemo, addToast, buildSchedulerAutoText, confirmScheduleReservationWarnings, recordUndo, buildMemoSnapshotForKeys, queuedSaveShockwaveMemosBulk, applyImmediateCellDisplay, applyImmediateMergeSpan, clearImmediateCellDisplay, cellKey, setPendingDisplayValues, prescriptionScheduleSettings.doseTags, prescriptionScheduleSettings.durationMinutesMap, prescriptionScheduleSettings.schedulerPrescriptions, getDefaultEditingMergeSpanForKey, getDefaultReservationTime]);
 
   handleCellSaveRef.current = handleCellSave;
 
@@ -2020,19 +2125,18 @@ export default function ShockwaveView({
       supersededScheduleDraftsRef.current,
       payload,
       (key) => {
-        if (activeDraft?.key === key && String(activeDraft.value || '').trim()) {
+        if (activeDraft?.key === key && activeDraft.dirty && String(activeDraft.value || '').trim()) {
           return activeDraft.value;
         }
         if (
+          editingCell === key &&
           activeInput?.dataset?.cellKey === key &&
+          !activeInput.dataset.hiddenInput &&
           String(activeInput.value || '').trim()
         ) {
           return activeInput.value;
         }
-        if (Object.prototype.hasOwnProperty.call(pendingDisplayValuesRef.current, key)) {
-          return pendingDisplayValuesRef.current[key];
-        }
-        return effectiveMemos[key]?.content || '';
+        return '';
       }
     );
     if (deletedKeys.length === 0) return;
@@ -2069,8 +2173,6 @@ export default function ShockwaveView({
     currentMonth,
     currentYear,
     editingCell,
-    effectiveMemos,
-    pendingDisplayValuesRef,
   ]);
 
   const invalidateCellSavesForPayload = useCallback((payload) => {
@@ -2663,6 +2765,7 @@ export default function ShockwaveView({
     applyImmediateCellDisplay,
     applyImmediateMergeSpan,
     clearImmediateCellDisplay,
+    invalidateCellSavesForPayload,
   });
 
   const handleContextAction = useCallback(async (action) => {
@@ -2690,6 +2793,7 @@ export default function ShockwaveView({
   }, []);
 
   const beginEditingCell = useCallback((key, nextValue, _preserveValue = false) => {
+    supersededScheduleDraftsRef.current.delete(key);
     editDraftRef.current = { key, value: nextValue || '', dirty: false };
     flushSync(() => {
       setEditingCell(key);
@@ -2702,6 +2806,7 @@ export default function ShockwaveView({
   }, [focusEditInputImmediately]);
 
   const promoteFocusedInputToEditor = useCallback((key, value) => {
+    supersededScheduleDraftsRef.current.delete(key);
     const [w, d, r, c] = String(key || '').split('-').map(Number);
     if ([w, d, r, c].every(Number.isFinite)) {
       prepareDefaultEditMerge(w, d, r, c, effectiveMemos[key]?.content || '');
@@ -2897,6 +3002,7 @@ export default function ShockwaveView({
     getDefaultReservationTime,
     handleOpenBodyPartMenu,
     handleOpenMemoMenu,
+    invalidateCellSavesForPayload,
     onSelectionMoved: handleKeyboardSelectionMoved,
   });
 
@@ -2990,7 +3096,10 @@ export default function ShockwaveView({
 
         const currentVal = e.target.value;
         const currentPrescription = memos[cellKey(w, d, r, c)]?.prescription || '';
-        const previousDoseTag = prescriptionScheduleSettings.doseTags?.[currentPrescription] || currentPrescription.match(/(\d{2,3})/)?.[1] || '';
+        const previousDoseTag = prescriptionScheduleSettings.doseTags?.[currentPrescription]
+          || currentPrescription.match(/(\d{2,3})/)?.[1]
+          || get4060PrescriptionFromContent(currentVal)?.match(/(\d{2,3})/)?.[1]
+          || '';
         const doseTag = getActionDoseTagFromPrescription(targetPrescription, prescriptionScheduleSettings.doseTags);
         const updatedContent = updateDoseTagForPrescriptionContent(
           currentVal,
@@ -2998,6 +3107,12 @@ export default function ShockwaveView({
           previousDoseTag,
           prescriptionScheduleSettings.doseTags
         );
+        skipNextEditBlurSaveRef.current = true;
+        editDraftRef.current = null;
+        e.target.blur?.();
+        window.setTimeout(() => {
+          skipNextEditBlurSaveRef.current = false;
+        }, 0);
         handleCellSave(w, d, r, c, updatedContent, targetPrescription);
       }
       return;
@@ -3009,6 +3124,12 @@ export default function ShockwaveView({
       e.stopPropagation();
       if (hasValue) {
         const currentVal = e.target.value;
+        skipNextEditBlurSaveRef.current = true;
+        editDraftRef.current = null;
+        e.target.blur?.();
+        window.setTimeout(() => {
+          skipNextEditBlurSaveRef.current = false;
+        }, 0);
         handleCellSave(w, d, r, c, currentVal).then(() => {
           handleOpenBodyPartMenu();
         });
@@ -3023,6 +3144,12 @@ export default function ShockwaveView({
       const openMemoMenu = () => handleOpenMemoMenu();
       if (hasValue) {
         const currentVal = e.target.value;
+        skipNextEditBlurSaveRef.current = true;
+        editDraftRef.current = null;
+        e.target.blur?.();
+        window.setTimeout(() => {
+          skipNextEditBlurSaveRef.current = false;
+        }, 0);
         handleCellSave(w, d, r, c, currentVal).then(openMemoMenu);
       } else {
         openMemoMenu();
@@ -3041,6 +3168,12 @@ export default function ShockwaveView({
           ? pendingCellBgColors[key]
           : memos[key]?.bg_color;
         const nextBgColor = isTreatmentCompleteBg(currentBg) ? null : TREATMENT_COMPLETE_BG;
+        skipNextEditBlurSaveRef.current = true;
+        editDraftRef.current = null;
+        e.target.blur?.();
+        window.setTimeout(() => {
+          skipNextEditBlurSaveRef.current = false;
+        }, 0);
         handleCellSave(w, d, r, c, currentVal, undefined, nextBgColor);
       }
       return;
@@ -3057,6 +3190,12 @@ export default function ShockwaveView({
           ? pendingCellBgColors[key]
           : memos[key]?.bg_color;
         const nextBgColor = isTreatmentCancelBg(currentBg) ? null : TREATMENT_CANCEL_BG;
+        skipNextEditBlurSaveRef.current = true;
+        editDraftRef.current = null;
+        e.target.blur?.();
+        window.setTimeout(() => {
+          skipNextEditBlurSaveRef.current = false;
+        }, 0);
         handleCellSave(w, d, r, c, currentVal, undefined, nextBgColor);
       }
       return;
@@ -3071,6 +3210,12 @@ export default function ShockwaveView({
         const key = cellKey(w, d, r, c);
         const currentBg = memos[key]?.bg_color;
         const nextBgColor = currentBg === SCHEDULER_HOLIDAY_BG ? null : SCHEDULER_HOLIDAY_BG;
+        skipNextEditBlurSaveRef.current = true;
+        editDraftRef.current = null;
+        e.target.blur?.();
+        window.setTimeout(() => {
+          skipNextEditBlurSaveRef.current = false;
+        }, 0);
         handleCellSave(w, d, r, c, currentVal, undefined, nextBgColor);
       }
       return;

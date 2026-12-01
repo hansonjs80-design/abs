@@ -8,7 +8,10 @@ import {
   removeDeletedShockwaveScheduleItem,
 } from '../../lib/scheduleDraftIdentityUtils.js';
 import { buildClearReservationGroupPayload } from '../../lib/scheduleReservationGroupUtils.js';
-import { removePendingScheduleDraft } from '../../lib/schedulerUtils.js';
+import {
+  nextScheduleMutationTimestamp,
+  removePendingScheduleDraft,
+} from '../../lib/schedulerUtils.js';
 
 export default function useScheduleMergeActions({
   currentYear,
@@ -65,6 +68,7 @@ export default function useScheduleMergeActions({
     });
     const oldMemos = Array.from(oldMemoByKey.values());
     if (payload.length > 0) {
+      const actionTimestamp = nextScheduleMutationTimestamp();
       onDeletePayloadStart?.(deleteBatch.payload);
       recordUndo({ type: 'bulk-edit', oldMemos });
       payload.forEach((item) => {
@@ -72,12 +76,12 @@ export default function useScheduleMergeActions({
         if (!deletedKeys.has(visibleKey)) return;
         const draftYear = item.year ?? currentYear;
         const draftMonth = item.month ?? currentMonth;
-        rememberDeletedShockwaveScheduleItem(item, currentYear, currentMonth);
+        rememberDeletedShockwaveScheduleItem(item, currentYear, currentMonth, actionTimestamp);
         removePendingScheduleDraft(draftYear, draftMonth, visibleKey);
       });
       applyImmediateCellDisplay(payload);
       applyImmediateMergeSpan(payload);
-      const success = await saveShockwaveMemosBulk(payload);
+      const success = await saveShockwaveMemosBulk(payload, { actionTimestamp });
       if (success) {
         clearImmediateCellDisplay(payload, { force: true });
       } else {

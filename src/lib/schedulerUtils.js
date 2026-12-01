@@ -162,14 +162,31 @@ export function writeDeletedScheduleDrafts(deletedDrafts) {
   window.localStorage.setItem(SHOCKWAVE_DELETED_DRAFTS_KEY, JSON.stringify(Object.fromEntries(entries)));
 }
 
-export function rememberDeletedScheduleDraft(year, month, key) {
+let lastScheduleMutationTimestamp = 0;
+
+export function nextScheduleMutationTimestamp(now = Date.now()) {
+  const baseNow = Number.isFinite(Number(now)) ? Math.trunc(Number(now)) : Date.now();
+  lastScheduleMutationTimestamp = Math.max(baseNow, lastScheduleMutationTimestamp + 1);
+  return lastScheduleMutationTimestamp;
+}
+
+export function rememberDeletedScheduleDraft(
+  year,
+  month,
+  key,
+  updatedAt = nextScheduleMutationTimestamp()
+) {
   if (!key) return;
+  const numericUpdatedAt = Number(updatedAt);
+  const effectiveUpdatedAt = Number.isFinite(numericUpdatedAt) && numericUpdatedAt > 0
+    ? numericUpdatedAt
+    : nextScheduleMutationTimestamp();
   const deletedDrafts = readDeletedScheduleDrafts();
   deletedDrafts[getPendingDraftId(year, month, key)] = {
     year,
     month,
     key,
-    updatedAt: Date.now(),
+    updatedAt: effectiveUpdatedAt,
   };
   writeDeletedScheduleDrafts(deletedDrafts);
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
@@ -11,6 +12,15 @@ import {
   rollbackShockwaveMemoState,
   supersedeDeletedScheduleCellDrafts,
 } from '../scheduleSaveStateUtils.js';
+import {
+  nextScheduleMutationTimestamp,
+  readDeletedScheduleDrafts,
+} from '../schedulerUtils.js';
+import {
+  rememberDeletedShockwaveScheduleItem,
+  removeDeletedShockwaveScheduleItem,
+  wasShockwaveScheduleItemDeletedAfter,
+} from '../scheduleDraftIdentityUtils.js';
 
 const shouldKeepMemo = (memo) => Boolean(memo?.content || memo?.bg_color);
 
@@ -192,5 +202,109 @@ describe('schedule save state helpers', () => {
     assert.equal(next['0-0-1-1'].content, '123/홍길동(2)');
     assert.equal(next['0-0-2-1'].content, '123/홍길동(2)');
     assert.equal(next['0-0-3-1'].content, '123/홍길동(2)');
+  });
+
+  it('orders delete, undo, and same-millisecond re-entry across boundary-week and merged child cells', () => {
+    const previousWindow = globalThis.window;
+    const storage = new Map();
+    globalThis.window = {
+      localStorage: {
+        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+        setItem: (k, v) => storage.set(k, String(v)),
+        removeItem: (k) => storage.delete(k),
+      },
+    };
+
+    try {
+      const fixedNow = Date.now() + 10_000;
+      const staleSaveTs = nextScheduleMutationTimestamp(fixedNow);
+      const deleteTs = nextScheduleMutationTimestamp(fixedNow);
+      const undoOrReentryTs = nextScheduleMutationTimestamp(fixedNow);
+
+      assert.equal(deleteTs > staleSaveTs, true);
+      assert.equal(undoOrReentryTs > deleteTs, true);
+
+      // 2026-11 week 4 day 1 maps canonically to 2026-12-01 (week 0 day 1)
+      const masterCell = {
+        year: 2026,
+        month: 11,
+        week_index: 4,
+        day_index: 1,
+        row_index: 4,
+        col_index: 0,
+        content: '1234/가상고객(3)',
+        merge_span: { rowSpan: 2, colSpan: 1, mergedInto: null },
+        prescription: 'F/R',
+      };
+      const mergedChildCell = {
+        year: 2026,
+        month: 11,
+        week_index: 4,
+        day_index: 1,
+        row_index: 5,
+        col_index: 0,
+        content: '',
+        merge_span: { rowSpan: 1, colSpan: 1, mergedInto: '4-1-4-0' },
+        prescription: null,
+      };
+
+      rememberDeletedShockwaveScheduleItem(masterCell, 2026, 11, deleteTs);
+      rememberDeletedShockwaveScheduleItem(mergedChildCell, 2026, 11, deleteTs);
+
+      // Stale save started before delete is blocked
+      assert.equal(wasShockwaveScheduleItemDeletedAfter(masterCell, 2026, 11, staleSaveTs), true);
+      assert.equal(wasShockwaveScheduleItemDeletedAfter(mergedChildCell, 2026, 11, staleSaveTs), true);
+
+      // Undo or re-entry started after delete (even in the same millisecond) is never blocked
+      assert.equal(wasShockwaveScheduleItemDeletedAfter(masterCell, 2026, 11, undoOrReentryTs), false);
+      assert.equal(wasShockwaveScheduleItemDeletedAfter(mergedChildCell, 2026, 11, undoOrReentryTs), false);
+
+      // Restoring clears both visible (2026-11) and canonical (2026-12) deleted identities
+      removeDeletedShockwaveScheduleItem(masterCell, 2026, 11);
+      removeDeletedShockwaveScheduleItem(mergedChildCell, 2026, 11);
+      assert.deepEqual(readDeletedScheduleDrafts(), {});
+    } finally {
+      if (previousWindow === undefined) {
+        delete globalThis.window;
+      } else {
+        globalThis.window = previousWindow;
+      }
+    }
+  });
+
+  it('keeps undo and re-entry overrides safe from forced delete cleanup and committed-cell draft poisoning', () => {
+    const immediateStateSrc = fs.readFileSync(
+      new URL('../../components/shockwave/useScheduleImmediateState.js', import.meta.url),
+      'utf8'
+    );
+    const shockwaveViewSrc = fs.readFileSync(
+      new URL('../../components/shockwave/ShockwaveView.jsx', import.meta.url),
+      'utf8'
+    );
+    const scheduleContextSrc = fs.readFileSync(
+      new URL('../../contexts/ScheduleContext.jsx', import.meta.url),
+      'utf8'
+    );
+
+    assert.equal(
+      immediateStateSrc.includes('force || expectedMemoOverrideMatches'),
+      false,
+      'clearImmediateCellDisplay must not wipe newer pendingMemoOverrides when force is true'
+    );
+    assert.equal(
+      immediateStateSrc.includes('if (!isBlankExpectedItem(item))'),
+      true,
+      'applyImmediateCellDisplay must clear deleted drafts for restored merged child rows too'
+    );
+    assert.equal(
+      shockwaveViewSrc.includes('return effectiveMemos[key]?.content || \'\';'),
+      false,
+      'prepareCellDeletion must not poison supersededScheduleDraftsRef with committed cell content'
+    );
+    assert.equal(
+      scheduleContextSrc.includes('rememberDeletedScheduleDraft('),
+      false,
+      'ScheduleContext must use identity-aware deleted draft tracking before network awaits'
+    );
   });
 });

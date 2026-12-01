@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { nextScheduleMutationTimestamp } from '../../lib/schedulerUtils.js';
 
 export default function useScheduleUndoActions({
   applyImmediateCellDisplay,
@@ -9,6 +10,7 @@ export default function useScheduleUndoActions({
   currentYear,
   memos,
   onSaveMemo,
+  onUndoPayloadStart,
   pendingDisplayValues,
   saveShockwaveMemosBulk,
   setContextMenu,
@@ -74,12 +76,14 @@ export default function useScheduleUndoActions({
             body_part: action.oldBodyPart,
           }]
         : [];
+    const actionTimestamp = nextScheduleMutationTimestamp();
+    onUndoPayloadStart?.(undoPayload, actionTimestamp);
     applyImmediateCellDisplay(undoPayload);
     applyImmediateMergeSpan(undoPayload);
 
     undoQueueRef.current = undoQueueRef.current.then(async () => {
       if (action.type === 'bulk-edit') {
-        const success = await saveShockwaveMemosBulk(action.oldMemos);
+        const success = await saveShockwaveMemosBulk(action.oldMemos, { actionTimestamp });
         if (success) clearImmediateCellDisplay(action.oldMemos);
       } else if (action.type === 'edit') {
         const {
@@ -119,7 +123,8 @@ export default function useScheduleUndoActions({
           oldBg,
           oldMergeSpan,
           oldPrescription,
-          oldBodyPart
+          oldBodyPart,
+          { actionTimestamp }
         );
         if (success) clearImmediateCellDisplay(undoMemo);
       }
@@ -134,6 +139,7 @@ export default function useScheduleUndoActions({
     currentMonth,
     currentYear,
     onSaveMemo,
+    onUndoPayloadStart,
     saveShockwaveMemosBulk,
     setContextMenu,
     setEditingCell,

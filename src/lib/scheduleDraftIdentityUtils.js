@@ -63,9 +63,14 @@ export function getShockwaveScheduleDraftIdentities(item, fallbackYear, fallback
   return identities;
 }
 
-export function rememberDeletedShockwaveScheduleItem(item, fallbackYear, fallbackMonth) {
+export function rememberDeletedShockwaveScheduleItem(
+  item,
+  fallbackYear,
+  fallbackMonth,
+  updatedAt
+) {
   getShockwaveScheduleDraftIdentities(item, fallbackYear, fallbackMonth)
-    .forEach(({ year, month, key }) => rememberDeletedScheduleDraft(year, month, key));
+    .forEach(({ year, month, key }) => rememberDeletedScheduleDraft(year, month, key, updatedAt));
 }
 
 export function removeDeletedShockwaveScheduleItem(item, fallbackYear, fallbackMonth) {
