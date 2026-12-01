@@ -128,6 +128,7 @@ const MemoizedCell = memo(({
   editInputRef, handleCellSave, handleEditKeyDown, handleKeyDown, imeOpenRef, setImePreviewCell, editDraftRef, scheduleEditDraftAutosave, promoteFocusedInputToEditor, skipNextEditBlurSaveRef
 }) => {
   const resizerRef = useRef(null);
+  const inputDefaultValueRef = useRef(editingCell === cellKey ? (editValue || '') : '');
   const longPressStateRef = useRef(null);
   const suppressNativeContextMenuUntilRef = useRef(0);
   const content = pendingContent || '';
@@ -391,6 +392,21 @@ const MemoizedCell = memo(({
   }
 
   const showInput = isPrimary || isEditing;
+  if (!isEditing && !isImePreview) {
+    inputDefaultValueRef.current = '';
+  } else if (
+    isEditing &&
+    !imeOpenRef.current &&
+    (typeof document === 'undefined' || document.activeElement !== editInputRef.current)
+  ) {
+    inputDefaultValueRef.current = editValue || '';
+  }
+  const activeDraftValue = editDraftRef.current?.key === cellKey
+    ? String(editDraftRef.current.value ?? '')
+    : null;
+  const wrapperDataValue = activeDraftValue !== null && (isEditing || isImePreview)
+    ? activeDraftValue
+    : (isEditing ? editValue : '');
   const renderDisplay = (pointerEvents) => (
     <div className="sw-cell-display" style={pointerEvents ? { pointerEvents } : undefined}>
       {displayData.hasDisplayText ? (
@@ -457,14 +473,14 @@ const MemoizedCell = memo(({
         <div
           ref={resizerRef}
           className={`sw-cell-input-wrapper ${(!isEditing && !isImePreview) ? 'hidden' : ''} ${visualRowSpan === 1 ? 'is-single-row' : ''}`}
-          data-value={isEditing ? editValue : ''}
+          data-value={wrapperDataValue}
         >
           <input
             ref={(isEditing || isPrimary) ? editInputRef : null}
             className="sw-cell-input"
             data-cell-key={cellKey}
             data-hidden-input={!isEditing && !isImePreview ? 'true' : undefined}
-            defaultValue={isEditing ? editValue : ''}
+            defaultValue={isEditing ? inputDefaultValueRef.current : ''}
             onMouseDown={(e) => {
               e.stopPropagation();
               if (e.button === 2) {
@@ -479,12 +495,13 @@ const MemoizedCell = memo(({
               const nextValue = e.currentTarget.value;
               if (resizerRef.current) resizerRef.current.dataset.value = nextValue;
               editDraftRef.current = { key: cellKey, value: nextValue, dirty: true };
+              if (imeOpenRef.current || e.nativeEvent?.isComposing) return;
               if (isEditing) setEditValue(nextValue);
               scheduleEditDraftAutosave(cellKey, nextValue);
-              if (imeOpenRef.current || e.nativeEvent?.isComposing) return;
-              if (!isEditing && e.currentTarget.value) promoteFocusedInputToEditor(cellKey, e.currentTarget.value);
+              if (!isEditing && nextValue) promoteFocusedInputToEditor(cellKey, nextValue);
             }}
             onBlur={(e) => {
+              imeOpenRef.current = false;
               setImePreviewCell((prev) => (prev === cellKey ? null : prev));
               if (skipNextEditBlurSaveRef.current) { skipNextEditBlurSaveRef.current = false; return; }
               const blurValue = e.target.value;
@@ -518,6 +535,7 @@ const MemoizedCell = memo(({
                 return;
               }
               if (e.key === 'Escape') {
+                imeOpenRef.current = false;
                 skipNextEditBlurSaveRef.current = true;
                 e.target.value = '';
                 e.target.blur();
@@ -525,10 +543,12 @@ const MemoizedCell = memo(({
               }
               if (isEditing) handleEditKeyDown(e, weekIdx, dayIdx, rowIdx, colIdx);
             }}
-            onCompositionStart={() => {
+            onCompositionStart={(e) => {
               imeOpenRef.current = true;
-              setImePreviewCell(cellKey);
-              const val = editInputRef.current?.value || '';
+              if (!isEditing) {
+                setImePreviewCell((prev) => (prev === cellKey ? prev : cellKey));
+              }
+              const val = e.currentTarget?.value ?? editInputRef.current?.value ?? '';
               editDraftRef.current = { key: cellKey, value: val, dirty: true };
               if (resizerRef.current) resizerRef.current.dataset.value = val;
             }}

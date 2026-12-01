@@ -74,6 +74,7 @@ export default function useScheduleKeyboardActions({
   currentYear,
   currentMonth,
   memos,
+  editInputRef,
   imeOpenRef,
   cellKey,
   colCount,
@@ -1352,6 +1353,20 @@ export default function useScheduleKeyboardActions({
       return;
     }
 
+    if (
+      e.key === 'HangulMode' ||
+      e.key === 'Hangul' ||
+      e.key === 'HanjaMode' ||
+      e.key === 'JunjaMode' ||
+      e.key === 'FinalMode' ||
+      e.key === 'KanaMode' ||
+      e.key === 'Alphanumeric' ||
+      e.code === 'Lang1' ||
+      e.code === 'Lang2'
+    ) {
+      return;
+    }
+
     if ((e.key.length === 1 || e.key === 'Process' || e.keyCode === 229) && !isMeta && !e.altKey) {
       const key = cellKey(w, d, r, c);
       flushPendingMoveSave(key);
@@ -1361,9 +1376,29 @@ export default function useScheduleKeyboardActions({
         e.nativeEvent?.isComposing ||
         (e.key.length === 1 && e.key.charCodeAt(0) > 127);
       if (isImeCompositionKey) {
-        imeOpenRef.current = true;
-        // Don't prevent default, but do start editing immediately so input is focused before composition really starts.
-        // It might lose the first keystroke due to React asynchronous focus, but it ensures editing mode is active.
+        const isTargetSelectedCellInput =
+          e.target instanceof HTMLInputElement &&
+          e.target.classList.contains('sw-cell-input') &&
+          e.target.dataset?.cellKey === key;
+        if (isTargetSelectedCellInput) {
+          // Let the already-focused cell <input> handle native IME composition
+          // (onCompositionStart -> onInput -> onCompositionEnd) without resetting
+          // input.value or triggering a synchronous React re-render mid-keystroke.
+          if (e.nativeEvent?.isComposing || e.isComposing) {
+            imeOpenRef.current = true;
+          }
+          return;
+        }
+        const mountedCellInput = editInputRef?.current;
+        if (mountedCellInput && mountedCellInput.dataset?.cellKey === key) {
+          if (!imeOpenRef.current && !e.nativeEvent?.isComposing) {
+            mountedCellInput.value = '';
+          }
+          if (document.activeElement !== mountedCellInput) {
+            mountedCellInput.focus({ preventScroll: true });
+          }
+          return;
+        }
         beginEditingCell(key, '', false);
       } else {
         e.preventDefault();
@@ -1377,6 +1412,7 @@ export default function useScheduleKeyboardActions({
     editingCell,
     currentYear,
     currentMonth,
+    editInputRef,
     imeOpenRef,
     cellKey,
     colCount,

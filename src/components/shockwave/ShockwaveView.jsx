@@ -1187,13 +1187,21 @@ export default function ShockwaveView({
     setClipboardSource,
   ]);
 
-  const focusSelectedCellInput = useCallback(() => {
-    requestAnimationFrame(() => {
+  const focusSelectedCellInput = useCallback((expectedKey = null) => {
+    const tryFocusHiddenInput = () => {
       const input = editInputRef.current;
-      if (!input || !input.dataset.hiddenInput) return;
+      if (!input || !input.dataset.hiddenInput) return false;
+      if (expectedKey && input.dataset.cellKey !== expectedKey) return false;
       if (document.activeElement !== input) {
         input.focus({ preventScroll: true });
       }
+      return document.activeElement === input;
+    };
+
+    if (tryFocusHiddenInput()) return;
+
+    requestAnimationFrame(() => {
+      tryFocusHiddenInput();
     });
   }, []);
 
@@ -1203,8 +1211,12 @@ export default function ShockwaveView({
     setSelectedCell(normalizedCell);
     setRangeEnd(null);
     setSelectedKeys(new Set([key]));
-    viewRef.current?.focus({ preventScroll: true });
-    focusSelectedCellInput();
+    if (editInputRef.current?.dataset?.hiddenInput && editInputRef.current.dataset.cellKey === key) {
+      focusSelectedCellInput(key);
+    } else {
+      viewRef.current?.focus({ preventScroll: true });
+      focusSelectedCellInput(key);
+    }
   }, [cellKey, focusSelectedCellInput, normalizeCellToMergeMaster]);
 
   const updateDraggedSelection = useCallback((targetCell) => {
@@ -1270,7 +1282,9 @@ export default function ShockwaveView({
       }
     }
 
-    viewRef.current?.focus({ preventScroll: true });
+    if (isMeta || (e?.shiftKey && selectedCell)) {
+      viewRef.current?.focus({ preventScroll: true });
+    }
 
     if (isMeta) {
       setSelectedCell(cell);
@@ -2971,6 +2985,7 @@ export default function ShockwaveView({
     currentMonth,
     memos: effectiveMemos,
     shockwaveSettings: settings,
+    editInputRef,
     imeOpenRef,
     cellKey,
     colCount,
@@ -3037,11 +3052,25 @@ export default function ShockwaveView({
     });
   }, [editingCell]);
 
-  useEffect(() => {
-    if (!selectedCell || editingCell) return;
+  useLayoutEffect(() => {
+    if (!selectedCell || editingCell || contextMenu || patientHistoryModalOpen) return;
     if (isEditableTarget(document.activeElement)) return;
-    focusSelectedCellInput();
-  }, [selectedCell, editingCell, isEditableTarget, focusSelectedCellInput]);
+    const key = cellKey(selectedCell.w, selectedCell.d, selectedCell.r, selectedCell.c);
+    focusSelectedCellInput(key);
+  }, [selectedCell, editingCell, contextMenu, patientHistoryModalOpen, cellKey, isEditableTarget, focusSelectedCellInput]);
+
+  useEffect(() => {
+    const handleWindowFocus = () => {
+      const activeCell = selectedCellRef.current;
+      if (!activeCell || editingCell || contextMenu || patientHistoryModalOpen) return;
+      if (isEditableTarget(document.activeElement)) return;
+      const key = cellKey(activeCell.w, activeCell.d, activeCell.r, activeCell.c);
+      focusSelectedCellInput(key);
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+    return () => window.removeEventListener('focus', handleWindowFocus);
+  }, [cellKey, contextMenu, editingCell, focusSelectedCellInput, isEditableTarget, patientHistoryModalOpen]);
 
   const moveEditInputCaret = useCallback((input, key, extendSelection = false) => {
     if (!input || typeof input.selectionStart !== 'number') return;

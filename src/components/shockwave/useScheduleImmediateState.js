@@ -401,6 +401,7 @@ export default function useScheduleImmediateState({ memos, setContextMenu, setEd
     const nextMerge = { ...pendingMergeSpansRef.current };
     const nextOverrides = { ...pendingMemoOverridesRef.current };
 
+    let refChanged = false;
     keys.forEach((key) => {
       const expectedItem = expectedByKey.get(key);
       const hasMemo = Object.prototype.hasOwnProperty.call(memos || {}, key);
@@ -409,6 +410,7 @@ export default function useScheduleImmediateState({ memos, setContextMenu, setEd
       const expectedContent = normalizeContentForCompare(expectedItem?.content);
       if (key in nextDisplay && normalizeContentForCompare(nextDisplay[key]) === expectedContent) {
         delete nextDisplay[key];
+        refChanged = true;
       }
 
       const expectedMergeSpan = expectedItem?.merge_span || expectedItem?.mergeSpan;
@@ -417,19 +419,23 @@ export default function useScheduleImmediateState({ memos, setContextMenu, setEd
           (isDefaultMergeSpan(nextMerge[key]) && isDefaultMergeSpan(expectedMergeSpan));
         if (isMatch) {
           delete nextMerge[key];
+          refChanged = true;
         }
       }
 
       if (key in nextOverrides && expectedMemoOverrideMatches(nextOverrides[key], expectedItem)) {
         delete nextOverrides[key];
+        refChanged = true;
       }
     });
 
-    pendingDisplayValuesRef.current = nextDisplay;
-    pendingMergeSpansRef.current = nextMerge;
-    pendingMemoOverridesRef.current = nextOverrides;
+    if (refChanged) {
+      pendingDisplayValuesRef.current = nextDisplay;
+      pendingMergeSpansRef.current = nextMerge;
+      pendingMemoOverridesRef.current = nextOverrides;
+    }
 
-    flushSync(() => {
+    const commitClearStateUpdates = () => {
       setPendingDisplayValues((prev) => {
         let changed = false;
         const next = { ...prev };
@@ -480,7 +486,13 @@ export default function useScheduleImmediateState({ memos, setContextMenu, setEd
         });
         return changed ? next : prev;
       });
-    });
+    };
+
+    if (refChanged) {
+      flushSync(commitClearStateUpdates);
+    } else {
+      commitClearStateUpdates();
+    }
   }, [memos]);
 
   return {

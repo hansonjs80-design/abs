@@ -307,4 +307,45 @@ describe('schedule save state helpers', () => {
       'ScheduleContext must use identity-aware deleted draft tracking before network awaits'
     );
   });
+
+  it('protects Korean IME composition from mid-jamo input resets and synchronous state churn', () => {
+    const cellSrc = fs.readFileSync(
+      new URL('../../components/shockwave/ShockwaveScheduleCell.jsx', import.meta.url),
+      'utf8'
+    );
+    const keyboardSrc = fs.readFileSync(
+      new URL('../../components/shockwave/useScheduleKeyboardActions.js', import.meta.url),
+      'utf8'
+    );
+
+    const onInputBlock = cellSrc.slice(
+      cellSrc.indexOf('onInput={(e) => {'),
+      cellSrc.indexOf('onBlur={(e) => {')
+    );
+    const composingGuardIdx = onInputBlock.indexOf('if (imeOpenRef.current || e.nativeEvent?.isComposing) return;');
+    const setEditValueIdx = onInputBlock.indexOf('if (isEditing) setEditValue(nextValue);');
+    const autosaveIdx = onInputBlock.indexOf('scheduleEditDraftAutosave(cellKey, nextValue);');
+
+    assert.equal(composingGuardIdx > -1, true);
+    assert.equal(
+      composingGuardIdx < setEditValueIdx && composingGuardIdx < autosaveIdx,
+      true,
+      'onInput must skip React state updates while Hangul IME jamos are actively composing'
+    );
+    assert.equal(
+      cellSrc.includes('defaultValue={isEditing ? inputDefaultValueRef.current : \'\'}'),
+      true,
+      'cell input defaultValue must stay stable while focused or composing'
+    );
+    assert.equal(
+      keyboardSrc.includes('isTargetSelectedCellInput'),
+      true,
+      'useScheduleKeyboardActions must not reset an already-focused cell input on IME keydown'
+    );
+    assert.equal(
+      keyboardSrc.includes("e.key === 'HangulMode'"),
+      true,
+      'Hangul/English mode toggle keys must not prematurely trigger cell edit mode'
+    );
+  });
 });
