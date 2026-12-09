@@ -19,9 +19,6 @@ export default function useInsuranceUsage({
   month,
   settings,
   historyRevision = 0,
-  historyOutsideInsurance,
-  hoverOutsideInsurance,
-  hoverOutsideRelevant = false,
 }) {
   const hoverPatientKey = useMemo(
     () => (hoverRow ? getInsurancePatient(hoverRow).key : ''),
@@ -144,9 +141,8 @@ export default function useInsuranceUsage({
     if (historyRevision && historyPatients.has(key) && loaded[key]?.freshness !== historyRevision) return '조회 중';
     return loaded[key]?.error ? '조회 실패' : loaded[key]?.data ? '—' : '조회 중';
   }, [loaded, patientsKey, historyPatients, historyRevision]);
-  const getUsage = useCallback((row, category, outside, requireOutside = true) => {
-    const patient = getInsurancePatient(row);
-    let patientKey = patient.key;
+  const getUsage = useCallback((row, category) => {
+    let patientKey = getInsurancePatient(row).key;
     if (!patientKey) {
       const keys = JSON.parse(patientsKey);
       if (keys.length === 1) patientKey = keys[0];
@@ -154,45 +150,22 @@ export default function useInsuranceUsage({
     const entry = loaded[patientKey];
     if (historyRevision && historyPatients.has(patientKey) && entry?.freshness !== historyRevision) return null;
     if (!entry?.data || entry.error) return null;
-    const chart = patient.chart || JSON.parse(patientKey)[0];
-    const outsideCounts = outside?.counts?.get(chart);
     const effectiveYear = Number(row.year || (row.date && String(row.date).slice(0, 4)) || year);
     const effectiveMonth = Number(row.month || (row.date && String(row.date).slice(5, 7)) || month);
-    const target = { ...row, year: effectiveYear, month: effectiveMonth };
     if (row.schedule_cell_key && !row.scheduler_cell_key) {
       const [week_index, day_index, row_index, col_index] = row.schedule_cell_key.split('-').map(Number);
-      Object.assign(target, { week_index, day_index, row_index, col_index });
+      return getInsuranceUsage(records, { ...row, year: effectiveYear, month: effectiveMonth, week_index, day_index, row_index, col_index }, settings, category);
     }
-    if (requireOutside && !outsideCounts && !outside?.unavailable) return null;
-    return getInsuranceUsage(records, target, settings, category, outsideCounts);
+    return getInsuranceUsage(records, { ...row, year: effectiveYear, month: effectiveMonth }, settings, category);
   }, [loaded, patientsKey, records, settings, year, month, historyPatients, historyRevision]);
-  const enrichedLogs = useMemo(() => logs.map((row) => {
-    const usage = getUsage(row, undefined, historyOutsideInsurance);
-    const secondaryCategory = usage?.category === 'shockwave' ? 'manual' : 'shockwave';
-    const secondaryUsage = usage?.isShinjang
-      ? getUsage(row, secondaryCategory, historyOutsideInsurance)
-      : null;
-    const insuranceUsages = secondaryUsage?.outsideCount
-      ? [usage.hasHistory ? usage : null, secondaryUsage].filter(Boolean)
-      : [];
-    const status = getStatus(row);
-    return {
-      ...row,
-      insuranceUsage: insuranceUsages[0] || usage,
-      insuranceUsages,
-      insuranceUsageStatus: !usage && status === '—' && getInsurancePatient(row).chart
-        ? (historyOutsideInsurance?.error ? '조회 실패' : !historyOutsideInsurance ? '조회 중' : status)
-        : status,
-    };
-  }), [logs, getUsage, getStatus, historyOutsideInsurance]);
-  const getHoverUsage = (category) => getUsage(hoverRow, category, hoverOutsideInsurance, hoverOutsideRelevant);
-  const hoverStatus = hoverRow ? getStatus(hoverRow) : '';
+  const enrichedLogs = useMemo(() => logs.map((row) => ({
+    ...row, insuranceUsage: getUsage(row), insuranceUsageStatus: getStatus(row),
+  })), [logs, getUsage, getStatus]);
   return {
     logs: enrichedLogs,
-    hoverUsage: hoverRow ? getHoverUsage() : null,
-    hoverUsages: hoverRow ? ['shockwave', 'manual'].map(getHoverUsage).filter((usage) => usage?.hasHistory) : [],
-    hoverStatus: hoverOutsideRelevant && hoverStatus === '—'
-      ? (hoverOutsideInsurance?.error ? '조회 실패' : !hoverOutsideInsurance ? '조회 중' : hoverStatus)
-      : hoverStatus,
+    hoverUsage: hoverRow ? getUsage(hoverRow) : null,
+    hoverUsages: hoverRow ? ['shockwave', 'manual'].map((category) => getUsage(hoverRow, category))
+      .filter((usage) => usage?.hasHistory) : [],
+    hoverStatus: hoverRow ? getStatus(hoverRow) : '',
   };
 }

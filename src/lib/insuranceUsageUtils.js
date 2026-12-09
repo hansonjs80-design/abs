@@ -159,28 +159,10 @@ function anniversary(anchor, year) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function addOutsideInsuranceCount(usage, outsideCount) {
-  if (!Number.isSafeInteger(outsideCount) || outsideCount <= 0) return usage;
-  const count = usage.count + outsideCount;
-  // Reported shockwave sessions only affect the overall cap. The existing
-  // regional cap still uses the clinic's documented body parts.
-  const totalLimit = usage.category === 'manual' ? 15 : 12;
-  return {
-    ...usage,
-    count,
-    clinicCount: usage.count,
-    outsideCount,
-    overLimit: Boolean(usage.overLimit || count > totalLimit),
-    hasHistory: true,
-  };
-}
-
-export function getInsuranceUsage(records, targetRow, settings, categoryOverride, outsideCounts) {
+export function getInsuranceUsage(records, targetRow, settings, categoryOverride) {
   const target = normalizeInsuranceRecord(targetRow, settings, true);
   if (!target) return null;
 
-  // Outside sessions have no date, prescription or body part of their own.
-  const outsideCount = outsideCounts?.[categoryOverride || target.category];
   let scopeManualPrescription = target.category === 'manual' && target.group === 'manual_therapy';
   let targetPrescriptionKey = getManualInsurancePrescriptionKey(target.prescription);
 
@@ -245,7 +227,7 @@ export function getInsuranceUsage(records, targetRow, settings, categoryOverride
   const isShinjang = target.group === 'shinjang_spray';
   const empty = { category: target.category, count: 0, selfPay: target.selfPay, periodStart: '', periodEnd: '', isShinjang, hasHistory: false };
   if (target.date < INSURANCE_USAGE_START_DATE) return empty;
-  if (!first && target.category !== 'manual') return addOutsideInsuranceCount(empty, outsideCount);
+  if (!first && target.category !== 'manual') return empty;
   const periodYear = target.category === 'manual' ? year : target.date >= anniversary(first.date, year) ? year : year - 1;
   const periodStart = target.category === 'manual' ? `${year}-01-01` : anniversary(first.date, periodYear);
   const periodEnd = target.category === 'manual' ? `${year + 1}-01-01` : anniversary(first.date, periodYear + 1);
@@ -267,10 +249,9 @@ export function getInsuranceUsage(records, targetRow, settings, categoryOverride
   const targetParts = target.bodyParts.length ? target.bodyParts : ['부위 미입력'];
   const targetKeys = new Set(targetParts.map((label) => label.toLowerCase().replace(/\s/g, '')));
   const exceededParts = bodyParts.filter((part) => part.count > part.limit && targetKeys.has(part.key));
-  const usage = { category: target.category, count, limit, bodyParts, exceededParts,
+  return { category: target.category, count, limit, bodyParts, exceededParts,
     overLimit: count > limit || exceededParts.length > 0,
     selfPay: target.selfPay, periodStart, periodEnd, isShinjang, hasHistory: Boolean(first) };
-  return addOutsideInsuranceCount(usage, outsideCount);
 }
 
 export function formatInsuranceUsage(usage) {

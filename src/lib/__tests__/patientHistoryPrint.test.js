@@ -34,10 +34,10 @@ test('uses A4 portrait, wrapping, and repeated headers without viewport clipping
 
 
 test('omits private and editing columns without imposing fixed column widths', () => {
-  const labels = ['번호', '치료 구분', '날짜', '챠트번호', '처방', '부위', '메모', '회차', '실비소진', '타병원 소진', '갱신 일자', '담당', '적용'];
+  const labels = ['번호', '치료 구분', '날짜', '챠트번호', '처방', '부위', '메모', '회차', '실비소진', '갱신 일자', '담당', '적용'];
   const columns = getPatientHistoryPrintColumns(labels);
-  assert.deepEqual(columns.map((column) => column.label), ['번호', '치료 구분', '날짜', '부위', '회차', '실비소진', '타병원 소진', '갱신 일자']);
-  assert.deepEqual(columns.map((column) => column.index), [0, 1, 2, 5, 7, 8, 9, 10]);
+  assert.deepEqual(columns.map((column) => column.label), ['번호', '치료 구분', '날짜', '부위', '회차', '실비소진', '갱신 일자']);
+  assert.deepEqual(columns.map((column) => column.index), [0, 1, 2, 5, 7, 8, 9]);
   assert.ok(columns.every((column) => !('width' in column)));
   assert.deepEqual(getPatientHistoryPrintColumns(['차트번호', '적용']), []);
 });

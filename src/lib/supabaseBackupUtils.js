@@ -1,5 +1,3 @@
-import { isOutsideInsuranceTableMissing } from './outsideInsuranceCounts.js';
-
 export const BACKUP_SETTINGS_STORAGE_KEY = 'abs.supabaseBackup.settings.v2';
 const LEGACY_BACKUP_SETTINGS_STORAGE_KEY = 'abs.supabaseBackup.settings.v1';
 export const BACKUP_LAST_AUTO_SNAPSHOT_KEY = 'abs.supabaseBackup.lastAutoSnapshotAt.v1';
@@ -31,13 +29,6 @@ export const BACKUP_TABLES = [
     label: '충격파/도수 스케줄',
     order: ['year', 'month', 'week_index', 'day_index', 'row_index', 'col_index'],
     conflictColumns: ['year', 'month', 'week_index', 'day_index', 'row_index', 'col_index'],
-  },
-  {
-    name: 'outside_insurance_counts',
-    optionalUntilMigrated: true,
-    label: '타병원 실비 소진 회차',
-    order: ['chart_number', 'treatment'],
-    conflictColumns: ['chart_number', 'treatment'],
   },
   {
     name: 'shockwave_patient_logs',
@@ -201,10 +192,6 @@ export function getSnapshotRowCount(snapshot) {
   return BACKUP_TABLES.reduce((sum, table) => sum + getTableRows(snapshot, table.name).length, 0);
 }
 
-export function isOptionalBackupTableMissing(table, error) {
-  return table.optionalUntilMigrated === true && isOutsideInsuranceTableMissing(error);
-}
-
 export function isSnapshotPartial(snapshot) {
   if (!snapshot?.tables) return true;
   return BACKUP_TABLES.some((table) => snapshot.tables[table.name]?.error);
@@ -332,7 +319,6 @@ export async function createFullBackupSnapshot(supabase, options = {}) {
         count: rows.length,
       };
     } catch (error) {
-      if (isOptionalBackupTableMissing(tableConfig, error)) continue;
       snapshot.tables[tableConfig.name] = {
         label: tableConfig.label,
         rows: [],

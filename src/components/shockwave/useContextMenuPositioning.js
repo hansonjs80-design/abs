@@ -79,8 +79,7 @@ export default function useContextMenuPositioning({
       && !menu.classList.contains('standalone-mode');
     const isPrescriptionSubmenu = submenu.classList.contains('context-menu-submenu--prescription')
       && !menu.classList.contains('standalone-mode');
-    const isOutsideInsuranceSubmenu = submenu.classList.contains('context-menu-submenu--outside-insurance');
-    const isAnchoredSubmenu = isBodySubmenu || isPrescriptionSubmenu || isOutsideInsuranceSubmenu;
+    const isAnchoredSubmenu = isBodySubmenu || isPrescriptionSubmenu;
     let nextOffset = viewportOffset;
 
     if (isAnchoredSubmenu) {
@@ -93,7 +92,7 @@ export default function useContextMenuPositioning({
         preferLeft: menu.classList.contains('submenu-pop-left'),
       });
       nextOffset = { x: 0, y: viewportOffset.y };
-      const nextKind = isBodySubmenu ? 'body' : isOutsideInsuranceSubmenu ? 'outside-insurance' : 'prescription';
+      const nextKind = isBodySubmenu ? 'body' : 'prescription';
       setAnchoredSubmenuLayout((prev) => (
         prev.openLeft === anchoredLayout.openLeft
           && prev.maxWidth === anchoredLayout.maxWidth

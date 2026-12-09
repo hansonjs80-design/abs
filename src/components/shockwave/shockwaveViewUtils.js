@@ -568,30 +568,20 @@ function getPatientHistoryBaseModalLayout(groupsOrCount) {
 }
 
 export function getPatientHistoryInsuranceWidth(groups = []) {
-  const texts = groups.flatMap((group) => (group.logs || []).flatMap((log) => {
-    if (log.insuranceUsages?.length) {
-      return log.insuranceUsages.map((usage) => `${usage.category === 'manual' ? '도수치료' : '충격파'} ${formatInsuranceUsage(usage)}`);
-    }
-    return log.insuranceUsage ? [formatInsuranceUsage(log.insuranceUsage)] : [];
-  }));
+  const texts = groups.flatMap((group) => (group.logs || []).map((log) => log.insuranceUsage ? formatInsuranceUsage(log.insuranceUsage) : ''));
   const width = Math.max(64, ...texts.map((text) => [...text].reduce((sum, char) => sum + (/[가-힣]/.test(char) ? 14 : 8), 24)));
   return Math.min(560, width);
 }
 
-const PATIENT_HISTORY_OUTSIDE_INSURANCE_WIDTH = 108;
-
 export function getPatientHistoryModalLayout(groupsOrCount, insuranceWidth = 64) {
   const base = getPatientHistoryBaseModalLayout(groupsOrCount);
   const count = Array.isArray(groupsOrCount) ? groupsOrCount.length : Number(groupsOrCount || 0);
-  const insuranceColumnsWidth = insuranceWidth + PATIENT_HISTORY_OUTSIDE_INSURANCE_WIDTH + 110;
-  const addedWidth = (count >= 2 ? 2 : 1) * insuranceColumnsWidth;
+  const addedWidth = (count >= 2 ? 2 : 1) * (insuranceWidth + 110);
   return {
     ...base,
     maxWidth: base.maxWidth + addedWidth,
     width: `min(calc(${base.width} + ${addedWidth}px), calc(100vw - 24px))`,
-    tableMinWidth: count >= 2
-      ? Math.floor(base.maxWidth / 2) + insuranceColumnsWidth - 48
-      : base.maxWidth + insuranceColumnsWidth - 72,
+    tableMinWidth: count >= 2 ? Math.floor(base.maxWidth / 2) + insuranceWidth + 110 - 48 : base.maxWidth + insuranceWidth + 110 - 72,
   };
 }
 
@@ -619,8 +609,7 @@ export function getPatientHistoryColumnWidths(
         ? width * PATIENT_HISTORY_APPLY_COLUMN_SCALE
         : width
   ));
-  const insuranceColumns = [insuranceWidth, PATIENT_HISTORY_OUTSIDE_INSURANCE_WIDTH, 110];
-  expandedWidths.splice(7, 0, ...insuranceColumns.map((width) => width / PATIENT_HISTORY_SINGLE_MODAL_BASE_WIDTH * 100));
+  expandedWidths.splice(7, 0, insuranceWidth / PATIENT_HISTORY_SINGLE_MODAL_BASE_WIDTH * 100, 110 / PATIENT_HISTORY_SINGLE_MODAL_BASE_WIDTH * 100);
   const displayWidths = includeTreatmentColumn
     ? [expandedWidths[0], PATIENT_HISTORY_TREATMENT_COLUMN_WIDTH, ...expandedWidths.slice(1)]
     : expandedWidths;

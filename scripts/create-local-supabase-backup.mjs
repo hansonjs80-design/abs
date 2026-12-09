@@ -8,7 +8,6 @@ import {
   BACKUP_TABLES,
   createFullBackupSnapshot,
   getSnapshotRowCount,
-  isOptionalBackupTableMissing,
   isSnapshotPartial,
   validateBackupSnapshot,
 } from '../src/lib/supabaseBackupUtils.js';
@@ -170,11 +169,7 @@ async function createSnapshotViaPg(databaseUrl, reason) {
         ? `ORDER BY ${tableConfig.order.map((col) => `"${col}" ASC`).join(', ')}`
         : '';
       const sql = `SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) AS rows FROM (SELECT * FROM public."${tableConfig.name}" ${orderClause}) t`;
-      const res = await client.query(sql).catch((error) => {
-        if (isOptionalBackupTableMissing(tableConfig, error)) return null;
-        throw error;
-      });
-      if (!res) continue;
+      const res = await client.query(sql);
       const rows = Array.isArray(res.rows?.[0]?.rows) ? res.rows[0].rows : [];
       snapshot.tables[tableConfig.name] = {
         label: tableConfig.label,
@@ -259,7 +254,7 @@ async function main() {
   }
 
   pruneOldAutoBackups(backupDir, DEFAULT_MAX_AUTO_BACKUPS);
-  console.log(`[로컬 백업 완료] backups/${fileName} (총 ${getSnapshotRowCount(verified).toLocaleString()}행, 테이블 ${Object.keys(verified.tables).length}개 검증 완료)`);
+  console.log(`[로컬 백업 완료] backups/${fileName} (총 ${getSnapshotRowCount(verified).toLocaleString()}행, 테이블 ${BACKUP_TABLES.length}개 검증 완료)`);
 }
 
 main().catch((error) => {

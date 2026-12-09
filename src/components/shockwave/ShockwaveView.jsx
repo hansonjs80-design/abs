@@ -5,8 +5,6 @@ import { useSchedule } from '../../contexts/ScheduleContext';
 import { getTodayKST, isSameDate } from '../../lib/calendarUtils';
 import { supabase } from '../../lib/supabaseClient';
 import useInsuranceUsage from './useInsuranceUsage';
-import useOutsideInsuranceCounts from './useOutsideInsuranceCounts';
-import { formatOutsideInsuranceCounts, isOutsideInsuranceTableMissing, readOutsideInsuranceCounts } from '../../lib/outsideInsuranceCounts';
 import { resolveLoadedSchedulePrescription } from '../../lib/scheduleLoadedPrescriptionUtils';
 import { fetchInsurancePatientRecords } from '../../lib/insuranceUsageRepository';
 import { getInsurancePatient } from '../../lib/insuranceUsageUtils';
@@ -225,11 +223,6 @@ export default function ShockwaveView({
   );
   const [contextMenu, setContextMenu] = useState(null); // { x, y, weekIdx, dayIdx, rowIdx, colIdx, currentPrescription }
   const [activeContextSubmenu, setActiveContextSubmenu] = useState(null);
-  const [outsideInsuranceRevision, setOutsideInsuranceRevision] = useState(0);
-  const handleOutsideInsuranceSaved = useCallback(() => {
-    setOutsideInsuranceRevision((previous) => previous + 1);
-    addToast('타병원 소진 회차를 저장했습니다.', 'success');
-  }, [addToast]);
   const [contextMenuBodyPartOptions, setContextMenuBodyPartOptions] = useState([]);
   const [contextMenuHiddenBodyPartKeys, setContextMenuHiddenBodyPartKeys] = useState(() => new Set());
   const [hiddenBodyPartOptionsByPatient, setHiddenBodyPartOptionsByPatient] = useState(loadHiddenBodyPartOptionsByPatient);
@@ -358,23 +351,6 @@ export default function ShockwaveView({
     return memo ? { ...memo, year: currentYear, month: currentMonth,
       week_index: weekIdx, day_index: dayIdx, row_index: rowIdx, col_index: colIdx } : null;
   }, [hoverCell, insuranceMemos, currentYear, currentMonth]);
-  const hoverScheduleKey = hoverCell
-    ? `${hoverCell.weekIdx}-${hoverCell.dayIdx}-${hoverCell.rowIdx}-${hoverCell.colIdx}`
-    : '';
-  const hoverPatientContent = pendingDisplayValues[hoverScheduleKey] ?? hoverInsuranceRow?.content;
-  const hoverOutsidePatient = getInsurancePatient({ content: hoverPatientContent });
-  const hoverOutsideRelevant = Boolean(hoverOutsidePatient.key);
-  const hoverOutsideInsurance = useOutsideInsuranceCounts(
-    contextMenu || patientHistoryModalOpen || !hoverOutsideRelevant ? [] : [hoverOutsidePatient.chart],
-    outsideInsuranceRevision,
-    { delayMs: 90, cacheMs: 60_000 },
-  );
-  const hoverOutsideInsuranceSummary = hoverOutsideInsurance?.error
-    ? '조회 실패'
-    : formatOutsideInsuranceCounts(
-        hoverOutsideInsurance?.counts?.get(hoverOutsidePatient.chart),
-        { hideZero: true },
-      ).join(' · ');
   const pendingHistoryPatientRow = useMemo(() => {
     if (!patientHistoryModalOpen || !patientHistoryModalData.loading) return null;
     const chart = String(patientHistoryModalData.searchChart || '').trim();
@@ -386,15 +362,6 @@ export default function ShockwaveView({
     patientHistoryModalData.searchChart,
     patientHistoryModalData.searchName,
   ]);
-  const historyOutsideCharts = useMemo(() => {
-    if (!patientHistoryModalOpen) return [];
-    return [patientHistoryModalData.searchChart, ...patientHistoryModalData.logs.map((log) => log.chart_number)]
-      .map((chart) => String(chart ?? '').trim());
-  }, [patientHistoryModalOpen, patientHistoryModalData.logs, patientHistoryModalData.searchChart]);
-  const historyOutsideInsurance = useOutsideInsuranceCounts(
-    historyOutsideCharts,
-    `${patientHistoryModalData.requestRevision ?? 0}:${outsideInsuranceRevision}`,
-  );
   const insuranceUsage = useInsuranceUsage({
     logs: patientHistoryModalOpen ? patientHistoryModalData.logs : [],
     pendingPatientRow: pendingHistoryPatientRow,
@@ -402,7 +369,6 @@ export default function ShockwaveView({
       ? (patientHistoryModalData.insuranceRevision || patientHistoryModalData.requestRevision || 0)
       : 0,
     hoverRow: hoverInsuranceRow, memos: insuranceMemos, year: currentYear, month: currentMonth, settings,
-    historyOutsideInsurance, hoverOutsideInsurance, hoverOutsideRelevant,
   });
   const patientHistoryLogGroups = useMemo(() => {
     if (!patientHistoryModalOpen) return [];
@@ -723,21 +689,12 @@ export default function ShockwaveView({
     };
     let remoteRows = [];
     let historyLogs = [];
-    let outsideCounts;
     const patient = getInsurancePatient(target);
     if (patient.key) {
       try {
-        const treatmentGroup = getPatientHistoryTreatmentGroup({ ...target, settings });
-        const [result, reportedCounts] = await Promise.all([
-          fetchInsurancePatientRecords(supabase, patient),
-          treatmentGroup === 'shinjang' ? null : readOutsideInsuranceCounts(supabase, [patient.chart]).catch((error) => {
-            if (isOutsideInsuranceTableMissing(error)) return null;
-            throw error;
-          }),
-        ]);
+        const result = await fetchInsurancePatientRecords(supabase, patient);
         remoteRows = result.scheduleRows;
         historyLogs = result.historyLogs;
-        outsideCounts = reportedCounts?.get(patient.chart);
       } catch {
         throw new Error('실비 소진 내역 조회 실패');
       }
@@ -762,7 +719,6 @@ export default function ShockwaveView({
     const warningInput = {
       scheduleRows: [...rowsByKey.values()],
       historyLogs,
-      outsideCounts,
       settings,
       year: currentYear,
       month: currentMonth,
@@ -2551,8 +2507,6 @@ export default function ShockwaveView({
 
   const handleOpenPatientHistoryFromShortcut = useCallback(() => {
     setPatientHistoryTreatmentTab('all');
-    setContextMenu(null);
-    setActiveContextSubmenu(null);
     setPatientHistoryModalOffset({ x: 0, y: 0 });
     patientHistoryModalDragRef.current = null;
     const targetCell = selectedCellRef.current || selectedCell;
@@ -3444,7 +3398,7 @@ export default function ShockwaveView({
       window.cancelAnimationFrame(rafId);
       clearTimeout(timer);
     };
-  }, [hoverCell, contextMenu, activeContextSubmenu, hoverOutsideInsuranceSummary, positionTooltip]);
+  }, [hoverCell, contextMenu, activeContextSubmenu, positionTooltip]);
 
   const isScheduleMonthLoading = loadedMemosKey !== scheduleScrollKey;
   const handleNavigateToTodayMonth = useCallback((targetToday) => {
@@ -4026,8 +3980,8 @@ export default function ShockwaveView({
         setActiveContextSubmenu={setActiveContextSubmenu}
         handleContextAction={handleContextAction}
         handleOpenPatientHistoryFromShortcut={handleOpenPatientHistoryFromShortcut}
+        setContextMenu={setContextMenu}
         stepContextMenuVisitInput={stepContextMenuVisitInput}
-        onOutsideInsuranceSaved={handleOutsideInsuranceSaved}
         imeOpenRef={imeOpenRef}
       />
 
@@ -4049,7 +4003,6 @@ export default function ShockwaveView({
         handlePatientHistoryModalDragEnd={handlePatientHistoryModalDragEnd}
         patientHistorySearchInputRef={patientHistorySearchInputRef}
         patientHistoryModalData={patientHistoryModalData}
-        outsideInsurance={historyOutsideInsurance}
         fetchPatientHistory={fetchPatientHistory}
         handleSelectPatientHistoryChart={handleSelectPatientHistoryChart}
         handleSearchPatientHistoryByName={handleSearchPatientHistoryByName}
@@ -4105,7 +4058,6 @@ export default function ShockwaveView({
           insuranceUsageStatus: hoverInsuranceRow && getInsurancePatient(hoverInsuranceRow).key ? insuranceUsage.hoverStatus : '',
         })}
         visible={Boolean(hoverCell)}
-        outsideInsuranceSummary={hoverOutsideInsuranceSummary}
       />
 
       {todayShortcutTooltip && (

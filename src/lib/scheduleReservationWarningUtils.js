@@ -127,7 +127,6 @@ export function buildScheduleReservationWarnings({
   target,
   scheduleRows = [],
   historyLogs = [],
-  outsideCounts,
   settings,
   year,
   month,
@@ -146,8 +145,7 @@ export function buildScheduleReservationWarnings({
   });
 
   const warnings = [];
-  const records = buildInsuranceRecords({ scheduleRows, historyLogs, settings });
-  const usage = getInsuranceUsage(records, target, settings, undefined, outsideCounts);
+  const usage = getInsuranceUsage(buildInsuranceRecords({ scheduleRows, historyLogs, settings }), target, settings);
   const visitCount = isInsuranceSelfPay(target.prescription) ? 0 : (usage?.count || 0);
   if (treatmentGroup === 'manual_therapy') {
     const sameWeekDates = new Set(
