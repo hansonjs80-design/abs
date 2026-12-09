@@ -147,7 +147,7 @@ test('patient history exposes treatment tabs, selectable sorting, and treatment 
     shockwaveView,
     /const handleOpenPatientHistoryFromShortcut = useCallback\(\(\) => \{\s*setPatientHistoryTreatmentTab\('all'\);/
   );
-  assert.match(shockwaveView, /setContextMenu\(null\);\s*handleOpenPatientHistoryFromShortcut\(\);/);
+  assert.match(shockwaveView, /setPatientHistoryTreatmentTab\('all'\);\s*setContextMenu\(null\);/);
   assert.match(shockwaveView, /patient-history-row-number-cell--\$\{historyTreatmentGroup\}/);
   assert.match(shockwaveView, />치료 구분<\/th>/);
   assert.match(shockwaveView, /patient-history-treatment-type-cell--\$\{historyTreatmentGroup\}/);

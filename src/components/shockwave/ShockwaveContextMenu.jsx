@@ -5,6 +5,7 @@ import { ContextMenuLocalInput } from './ContextMenuLocalInput';
 import { ContextMenuLocalInputGroup } from './ContextMenuLocalInputGroup';
 import ContextMenuMemoList from './ContextMenuMemoList';
 import ContextMenuPrescriptionSelect from './ContextMenuPrescriptionSelect';
+import { OutsideInsuranceCountSubmenu } from './OutsideInsuranceCountEditor';
 import {
   getEffectiveSettlementSettings,
   getEffectiveShinjangSpraySettings,
@@ -62,8 +63,8 @@ function ShockwaveContextMenu({
   setActiveContextSubmenu,
   handleContextAction,
   handleOpenPatientHistoryFromShortcut,
-  setContextMenu,
   stepContextMenuVisitInput,
+  onOutsideInsuranceSaved,
   imeOpenRef,
 }) {
   const shockwaveTriggerRef = useRef(null);
@@ -126,6 +127,7 @@ function ShockwaveContextMenu({
     activeContextSubmenu === 'body' ? 'is-submenu-open' : '',
   ].filter(Boolean).join(' ');
   const { patientChart, patientName } = parseSchedulerPatientIdentity(currentMemo?.content || '');
+  const outsideInsuranceOpen = activeContextSubmenu === 'outside-insurance';
   const bodyPartPatientKey = patientChart
     ? `chart:${String(patientChart).trim()}`
     : `name:${normalizeNameForMatch(patientName)}`;
@@ -317,7 +319,6 @@ function ShockwaveContextMenu({
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
-          setContextMenu(null);
           handleOpenPatientHistoryFromShortcut();
         }}
       >
@@ -555,7 +556,7 @@ function ShockwaveContextMenu({
         </div>
 
         <div
-          className="context-menu-item context-menu-item-inline-edit context-menu-meta-item context-menu-visit-item"
+          className={`context-menu-item context-menu-item-inline-edit context-menu-meta-item context-menu-visit-item has-submenu${outsideInsuranceOpen ? ' is-submenu-open' : ''}`}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           style={{ cursor: 'default' }}
@@ -633,6 +634,14 @@ function ShockwaveContextMenu({
               </span>
             </span>
           </label>
+          <OutsideInsuranceCountSubmenu
+            key={`${firstKey}:${patientChart}`}
+            chart={patientChart}
+            name={patientName}
+            open={outsideInsuranceOpen}
+            onOpen={() => setActiveContextSubmenu('outside-insurance')}
+            onSaved={onOutsideInsuranceSaved}
+          />
         </div>
 
         <div

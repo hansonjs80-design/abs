@@ -52,6 +52,53 @@ describe('clinic annual insurance usage', () => {
     assert.equal(manual.periodEnd, '2027-01-01');
     assert.equal(shock.hasHistory && manual.hasHistory, true);
   });
+  it('adds fixed outside counts to category totals without assigning a region or counting shinjang', () => {
+    const outside = { shockwave: 4, manual: 6 };
+    const first = partRow(0, '목');
+    const next = partRow(1, '목');
+    const manual = partRow(2, '어깨', '30분');
+    const spray = partRow(3, '어깨', '신장분사1');
+    const records = buildInsuranceRecords({ scheduleRows: [first, next, manual, spray], settings });
+    const combined = (target, category) => getInsuranceUsage(records, target, settings, category, outside);
+
+    assert.equal(formatInsuranceUsage(combined(first)), '5회(목 1/6)');
+    assert.equal(formatInsuranceUsage(combined(next)), '6회(목 2/6)');
+    assert.equal(formatInsuranceUsage(combined(manual)), '7/15회');
+    assert.equal(combined(next).outsideCount, 4);
+    assert.equal(combined(next).clinicCount, 2);
+    assert.equal(combined(next).periodEnd, '2027-09-01');
+    assert.equal(combined(spray, 'shockwave').count, 6);
+    assert.equal(combined(spray, 'manual').count, 7);
+    assert.equal(combined(row('2027-01-05', '30분')).count, 7);
+  });
+
+  it('shows two reported shockwave visits after three shinjang sessions and no clinic shockwave', () => {
+    const sprays = Array.from({ length: 3 }, (_, index) => partRow(index, '목', '신장분사2.5'));
+    const records = buildInsuranceRecords({ scheduleRows: sprays, settings });
+    const result = getInsuranceUsage(records, sprays[2], settings, undefined, { shockwave: 2 });
+    assert.equal(result.count, 2);
+    assert.equal(result.clinicCount, 0);
+    assert.equal(result.isShinjang, true);
+    assert.equal(result.periodEnd, '');
+    assert.equal(formatInsuranceUsage(result), '2회');
+  });
+
+  it('uses combined totals for overall limits and keeps the original shockwave regional limit', () => {
+    const shockwave = partRow(0, '목');
+    const manual = partRow(0, '어깨', '30분');
+    const warnings = (target, outsideCounts) => buildScheduleReservationWarnings({
+      target, outsideCounts, settings, year: target.year, month: target.month,
+    });
+    assert.deepEqual(warnings(shockwave, { shockwave: 6 }), []);
+    assert.match(warnings(shockwave, { shockwave: 12 })[0].message, /합산 13\/12회/);
+    assert.match(warnings(manual, { manual: 15 })[0].message, /16회차/);
+    const oldRows = Array.from({ length: 6 }, (_, index) => partRow(index, '목'));
+    const regional = getInsuranceUsage(buildInsuranceRecords({ scheduleRows: oldRows, settings }),
+      partRow(6, '목'), settings, undefined, { shockwave: 2 });
+    assert.equal(regional.exceededParts[0].count, 7);
+    assert.equal(regional.count, 9);
+  });
+
   it('allows a new body part after six visits without restarting the anniversary', () => {
     const rows = Array.from({ length: 6 }, (_, i) => partRow(i, '목'));
     const target = partRow(6, '어깨');

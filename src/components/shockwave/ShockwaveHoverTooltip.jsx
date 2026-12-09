@@ -44,7 +44,7 @@ function TooltipBodyPartLine({ value }) {
   );
 }
 
-export default function ShockwaveHoverTooltip({ tooltipRef, text, visible }) {
+export default function ShockwaveHoverTooltip({ tooltipRef, text, visible, outsideInsuranceSummary }) {
   if (!visible || !text) return null;
 
   return (
@@ -136,6 +136,12 @@ export default function ShockwaveHoverTooltip({ tooltipRef, text, visible }) {
 
         return renderedLines;
       })()}
+      {outsideInsuranceSummary && (
+        <div className="sw-custom-tooltip-outside-insurance">
+          <span>타병원 소진:</span>
+          <strong>{outsideInsuranceSummary}</strong>
+        </div>
+      )}
     </div>
   );
 }

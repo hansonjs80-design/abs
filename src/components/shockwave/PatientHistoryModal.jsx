@@ -16,6 +16,7 @@ import { normalizeNameForMatch } from '../../lib/memoParser';
 import { getPatientHistoryPrescriptionRowColor } from '../../lib/patientHistoryRowColorUtils';
 import { PATIENT_HISTORY_TREATMENT_SEQUENCE_PALETTES } from '../../lib/patientHistoryVisitSequenceUtils';
 import InsuranceUsageBadge from './InsuranceUsageBadge';
+import { formatOutsideInsuranceCounts } from '../../lib/outsideInsuranceCounts';
 
 function PatientHistoryModal({
   open,
@@ -28,6 +29,7 @@ function PatientHistoryModal({
   handlePatientHistoryModalDragEnd,
   patientHistorySearchInputRef,
   patientHistoryModalData,
+  outsideInsurance,
   fetchPatientHistory,
   handleSelectPatientHistoryChart,
   handleSearchPatientHistoryByName,
@@ -65,7 +67,16 @@ function PatientHistoryModal({
   setPendingPatientHistoryApplyLog,
   confirmApplyPatientHistoryToCell,
 }) {
+  const searchChart = String(patientHistoryModalData.searchChart || '').trim();
   if (!open) return null;
+
+  const outsideInsuranceText = (chart) => {
+    if (!chart) return [];
+    if (!outsideInsurance) return ['조회 중'];
+    if (outsideInsurance.unavailable) return [];
+    if (outsideInsurance.error) return ['조회 실패'];
+    return formatOutsideInsuranceCounts(outsideInsurance.counts.get(chart));
+  };
 
   return (
     <div
@@ -276,6 +287,11 @@ function PatientHistoryModal({
           ) : patientHistoryModalData.logs.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-tertiary)' }}>
               해당하는 내역이 없습니다.
+              {outsideInsurance?.counts?.has(searchChart) && outsideInsuranceText(searchChart).length > 0 && (
+                <p>
+                  타병원 소진 {outsideInsuranceText(searchChart).join(' · ')}
+                </p>
+              )}
             </div>
           ) : (
             <div
@@ -363,6 +379,7 @@ function PatientHistoryModal({
                           <th style={{ textAlign: 'center' }}>메모</th>
                           <th style={{ textAlign: 'center' }}>회차</th>
                           <th style={{ textAlign: 'center' }}>실비소진</th>
+                          <th style={{ textAlign: 'center' }}>타병원 소진</th>
                           <th style={{ textAlign: 'center' }}>갱신 일자</th>
                           <th style={{ textAlign: 'center' }}>담당</th>
                           <th style={{ textAlign: 'center' }}>적용</th>
@@ -372,6 +389,7 @@ function PatientHistoryModal({
                         {group.logs.map((log, idx) => {
                           const historyRowKey = log._history_row_key || `${group.key}-${log.id || log.date}-${idx}`;
                           const historyTreatmentGroup = getPatientHistoryGroupKey(log);
+                          const outsideCounts = outsideInsuranceText(String(log.chart_number || '').trim());
                           const isShinjangGroup = historyTreatmentGroup === 'shinjang' || String(log?.prescription || '').includes('신장');
                           const isShockwaveOrManual = historyTreatmentGroup === 'shockwave' || historyTreatmentGroup === 'manual';
                           const visitSequenceColor = group.visitSequenceColors?.[idx]
@@ -572,10 +590,19 @@ function PatientHistoryModal({
                                 updatePatientHistoryInlineCellDraft={updatePatientHistoryInlineCellDraft}
                               />
                               <td className="patient-history-insurance-usage-cell" style={{ textAlign: 'center', backgroundColor: currentCellRowBackground }}>
-                                <InsuranceUsageBadge usage={log.insuranceUsage} status={log.insuranceUsageStatus} />
+                                {log.insuranceUsages?.length > 0 ? log.insuranceUsages.map((usage) => (
+                                  <div key={usage.category}><InsuranceUsageBadge usage={usage} showLabel /></div>
+                                )) : <InsuranceUsageBadge usage={log.insuranceUsage} status={log.insuranceUsageStatus} />}
+                              </td>
+                              <td className="patient-history-outside-insurance-cell" style={{ backgroundColor: currentCellRowBackground }}>
+                                {outsideCounts.length === 0 ? '—' : outsideCounts.map((text) => (
+                                  <span key={text}>{text}{' '}</span>
+                                ))}
                               </td>
                               <td className="patient-history-insurance-renewal-cell" style={{ textAlign: 'center', backgroundColor: currentCellRowBackground, whiteSpace: 'nowrap' }}>
-                                {log.insuranceUsage ? (log.insuranceUsage.periodEnd || '—') : log.insuranceUsageStatus}
+                                {log.insuranceUsages?.length > 0 ? log.insuranceUsages.map((usage) => (
+                                  <div key={usage.category}>{usage.periodEnd || '—'}</div>
+                                )) : (log.insuranceUsage ? (log.insuranceUsage.periodEnd || '—') : log.insuranceUsageStatus)}
                               </td>
                               <td
                                 className="patient-history-therapist-cell"

@@ -320,16 +320,16 @@ describe('shockwave view patient history model', () => {
   });
 
   it('returns stable modal sizing for single and split layouts', () => {
-    assert.equal(getPatientHistoryModalLayout(1).maxWidth, 1011);
-    assert.equal(getPatientHistoryModalLayout(1).width, 'min(calc(85% + 174px), calc(100vw - 24px))');
-    assert.equal(getPatientHistoryModalLayout(2).maxWidth, 1994);
-    assert.equal(getPatientHistoryModalLayout(2).width, 'min(calc(100% + 348px), calc(100vw - 24px))');
+    assert.equal(getPatientHistoryModalLayout(1).maxWidth, 1119);
+    assert.equal(getPatientHistoryModalLayout(1).width, 'min(calc(85% + 282px), calc(100vw - 24px))');
+    assert.equal(getPatientHistoryModalLayout(2).maxWidth, 2210);
+    assert.equal(getPatientHistoryModalLayout(2).width, 'min(calc(100% + 564px), calc(100vw - 24px))');
     const combinedLayout = getPatientHistoryModalLayout([{ key: 'all' }]);
     const shinjangLayout = getPatientHistoryModalLayout([{ key: 'shinjang' }]);
-    assert.equal(combinedLayout.maxWidth, 1101);
-    assert.equal(combinedLayout.width, 'min(calc(95% + 174px), calc(100vw - 24px))');
-    assert.equal(shinjangLayout.maxWidth, 1029);
-    assert.equal(shinjangLayout.width, 'min(calc(85% + 174px), calc(100vw - 24px))');
+    assert.equal(combinedLayout.maxWidth, 1209);
+    assert.equal(combinedLayout.width, 'min(calc(95% + 282px), calc(100vw - 24px))');
+    assert.equal(shinjangLayout.maxWidth, 1137);
+    assert.equal(shinjangLayout.width, 'min(calc(85% + 282px), calc(100vw - 24px))');
     const columnWidths = getPatientHistoryColumnWidths(1);
     const combinedColumnWidths = getPatientHistoryColumnWidths(1, true);
     const shinjangColumnWidths = getPatientHistoryColumnWidths(1, false, 'shinjang');
@@ -359,12 +359,13 @@ describe('shockwave view patient history model', () => {
     assert.ok(projectedWidths[2] >= 735 * 0.078);
     assert.ok(projectedWidths[3] >= (770 * 0.108) * 1.1);
     assert.ok(projectedWidths[5] >= (780 * 0.2183) * 1.1);
-    assert.equal(columnWidths.length, 11);
+    assert.equal(columnWidths.length, 12);
     assert.ok(projectedWidths[7] >= 63 && projectedWidths[7] <= 65);
-    assert.ok(projectedWidths[8] >= 109 && projectedWidths[8] <= 111);
-    assert.ok(projectedWidths[9] >= 735 * 0.069);
-    assert.ok(projectedWidths[10] >= (780 * 0.0363) * 1.1);
-    assert.ok(projectedWidths[10] < (780 * 0.0363) * 1.11);
+    assert.ok(projectedWidths[8] >= 107 && projectedWidths[8] <= 109);
+    assert.ok(projectedWidths[9] >= 109 && projectedWidths[9] <= 111);
+    assert.ok(projectedWidths[10] >= 735 * 0.069);
+    assert.ok(projectedWidths[11] >= (780 * 0.0363) * 1.1);
+    assert.ok(projectedWidths[11] < (780 * 0.0363) * 1.11);
     assert.ok(combinedProjectedWidths[4] >= projectedWidths[3] * 1.319);
     assert.ok(combinedProjectedWidths[4] <= projectedWidths[3] * 1.321);
     assert.ok(Math.abs(combinedProjectedWidths[2] - projectedWidths[1]) < 0.2);

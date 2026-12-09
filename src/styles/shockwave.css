@@ -1827,6 +1827,108 @@
   padding: 10px 0 0 0 !important;
 }
 
+/* The visit editor keeps its usual controls and exposes a separate submenu trigger. */
+.context-menu-visit-item.has-submenu::after {
+  display: none;
+}
+
+.outside-insurance-trigger {
+  display: grid;
+  flex: 0 0 24px;
+  width: 24px;
+  min-height: 26px;
+  margin-left: 4px;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  color: #64748b;
+  background: transparent;
+  cursor: pointer;
+}
+
+.outside-insurance-trigger::after {
+  content: '';
+  border-block: 4.5px solid transparent;
+  border-left: 7.8px solid currentColor;
+}
+
+.outside-insurance-trigger:hover,
+.outside-insurance-trigger[aria-expanded="true"] {
+  color: #1e40af;
+  background: #e8effc;
+}
+
+.outside-insurance-trigger:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.context-menu-submenu--outside-insurance {
+  width: min(298px, var(--context-submenu-max-width, calc(100vw - 36px)));
+  min-width: 0;
+  max-width: calc(100vw - 36px);
+  overflow: visible;
+  color: #334155;
+}
+
+.context-menu-visit-item:not(.is-submenu-open) > .context-menu-submenu--outside-insurance {
+  display: none;
+}
+
+.outside-insurance-title {
+  padding: 2px 2px 7px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.outside-insurance-form {
+  display: grid;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.outside-insurance-row,
+.outside-insurance-form-footer {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.outside-insurance-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.outside-insurance-stepper input {
+  width: 5.5ch;
+  padding: 2px 3px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  color: #0f172a;
+  background: #fff;
+  font: inherit;
+  text-align: center;
+}
+
+.outside-insurance-form-footer {
+  flex-wrap: wrap;
+  color: #64748b;
+  font-size: 0.72rem;
+}
+
+.outside-insurance-form-footer button:disabled,
+.outside-insurance-stepper button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.outside-insurance-error {
+  color: #b91c1c;
+}
+
 .context-menu-submenu--memo {
   min-width: 260px;
   max-width: min(320px, calc(100vw - 36px));
@@ -3747,6 +3849,19 @@
 }
 
 /* 커스텀 툴팁 (시간/범위 표시) */
+.sw-custom-tooltip-outside-insurance {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.sw-custom-tooltip-outside-insurance > span {
+  flex: 0 0 auto;
+}
+
 .sw-custom-tooltip {
   background: #ffffff;
   color: #333333;
@@ -4428,6 +4543,17 @@
   cursor: default;
   font-size: 0.82rem;
   vertical-align: middle;
+}
+
+.patient-history-outside-insurance-cell {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.patient-history-outside-insurance-cell > span {
+  display: block;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .patient-history-table .patient-history-date-cell {
