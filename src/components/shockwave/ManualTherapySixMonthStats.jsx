@@ -3,7 +3,10 @@ import { supabase } from '../../lib/supabaseClient';
 import {
   buildPrescriptionClassificationSignature,
   getEffectiveSettlementSettings,
+  getEffectiveShinjangSpraySettings,
 } from '../../lib/settlementSettings';
+import { buildCryoAdjustedPrescriptionPrices } from '../../lib/shockwaveStatsCountUtils';
+import { filterShinjangSprayRowsByIncentiveRate } from '../../lib/shinjangSprayStatsUtils';
 import { formatRecentPeriodLabel, parseRecentPeriodMonths } from '../../lib/recentPeriodUtils';
 import { syncMonthManualTherapyScheduleToStats } from '../../lib/manualTherapyUtils';
 import { fetchAllPaginatedRows } from '../../lib/scheduleStatsSyncUtils';
@@ -28,6 +31,10 @@ const manualSixMonthLogsCache = createStatsMemoryCache({
   ttlMs: DEFAULT_STATS_CACHE_TTL_MS,
   invalidateEvents: ['clinic-stats-updated'],
 });
+const manualSixMonthShinjangLogsCache = createStatsMemoryCache({
+  ttlMs: DEFAULT_STATS_CACHE_TTL_MS,
+  invalidateEvents: ['clinic-stats-updated'],
+});
 const manualSixMonthSyncedCache = createStatsMemoryCache({
   ttlMs: DEFAULT_STATS_CACHE_TTL_MS,
   invalidateEvents: ['clinic-stats-updated'],
@@ -35,6 +42,7 @@ const manualSixMonthSyncedCache = createStatsMemoryCache({
 
 export function clearManualTherapySixMonthCache() {
   manualSixMonthLogsCache.clear();
+  manualSixMonthShinjangLogsCache.clear();
   manualSixMonthSyncedCache.clear();
 }
 
@@ -45,6 +53,8 @@ export default function ManualTherapySixMonthStats({
   therapists,
   selectedTherapistNames,
   currentMonthLogs = [],
+  includeShinjang15 = false,
+  isCryoAdjusted = false,
 }) {
   const [recentPeriodInput, setRecentPeriodInput] = useState('최근 6개월');
   const recentPeriodMonths = useMemo(
@@ -54,6 +64,9 @@ export default function ManualTherapySixMonthStats({
   const recentLogsCacheKey = `${currentYear}-${currentMonth}:${recentPeriodMonths}`;
   const [logs, setLogs] = useState(() => (
     manualSixMonthLogsCache.get(recentLogsCacheKey) || []
+  ));
+  const [shinjangShockwaveLogs, setShinjangShockwaveLogs] = useState(() => (
+    manualSixMonthShinjangLogsCache.get(recentLogsCacheKey) || []
   ));
   const [refreshKey, setRefreshKey] = useState(0);
   const recentAutoSyncKeyRef = useRef(null);
@@ -203,8 +216,51 @@ export default function ManualTherapySixMonthStats({
   }, [currentMonth, currentYear, recentLogsCacheKey, recentPeriodMonths, refreshKey]);
 
   useEffect(() => {
+    if (!includeShinjang15 || recentPeriodMonths <= 1) {
+      return undefined;
+    }
+    let cancelled = false;
+    async function fetchShinjangShockwaveLogs() {
+      if (refreshKey === 0) {
+        const cached = manualSixMonthShinjangLogsCache.get(recentLogsCacheKey);
+        if (Array.isArray(cached)) {
+          setShinjangShockwaveLogs(cached);
+          return;
+        }
+      }
+      try {
+        const startDate = new Date(currentYear, currentMonth - recentPeriodMonths, 1);
+        const startStr = `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, '0')}-01`;
+        const endStr = `${currentYear}-${String(currentMonth).padStart(2, '0')}-01`;
+
+        const data = await fetchAllPaginatedRows(() => supabase
+          .from('shockwave_patient_logs')
+          .select('id,date,patient_name,therapist_name,prescription,prescription_count,scheduler_cell_key,created_at')
+          .gte('date', startStr)
+          .lt('date', endStr)
+          .order('date', { ascending: true })
+          .order('id', { ascending: true }));
+
+        if (cancelled) return;
+        const nextLogs = Array.isArray(data) ? data : [];
+        manualSixMonthShinjangLogsCache.set(recentLogsCacheKey, nextLogs);
+        setShinjangShockwaveLogs(nextLogs);
+      } catch (error) {
+        console.error(error);
+        if (!cancelled) setShinjangShockwaveLogs([]);
+      }
+    }
+
+    fetchShinjangShockwaveLogs();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentMonth, currentYear, includeShinjang15, recentLogsCacheKey, recentPeriodMonths, refreshKey]);
+
+  useEffect(() => {
     const handleStatsUpdated = () => {
       manualSixMonthLogsCache.clear();
+      manualSixMonthShinjangLogsCache.clear();
       manualSixMonthSyncedCache.clear();
       setRefreshKey((value) => value + 1);
     };
@@ -243,6 +299,9 @@ export default function ManualTherapySixMonthStats({
         month.month,
         'manual_therapy'
       );
+      const spraySettings = includeShinjang15
+        ? getEffectiveShinjangSpraySettings(settings, month.year, month.month)
+        : null;
       const hiddenPrescriptionSet = new Set(
         (Array.isArray(monthSettings.hidden_prescriptions)
           ? monthSettings.hidden_prescriptions
@@ -254,8 +313,53 @@ export default function ManualTherapySixMonthStats({
           .map(normalizePrescriptionGroupKey)
           .filter((prescription) => prescription && !hiddenPrescriptionSet.has(prescription))
       );
+      const effectiveManualPrices = isCryoAdjusted
+        ? buildCryoAdjustedPrescriptionPrices({
+            prescriptionPrices: monthSettings.prescription_prices,
+            cryoPrescriptions: monthSettings.cryo_prescriptions,
+            cryoPrices: monthSettings.cryo_prices,
+          })
+        : (monthSettings.prescription_prices || {});
+      const effectiveSprayPrices = spraySettings
+        ? (isCryoAdjusted
+          ? buildCryoAdjustedPrescriptionPrices({
+              prescriptionPrices: spraySettings.prescription_prices,
+              cryoPrescriptions: spraySettings.cryo_prescriptions,
+              cryoPrices: spraySettings.cryo_prices,
+            })
+          : (spraySettings.prescription_prices || {}))
+        : {};
+      if (spraySettings) {
+        const spray15 = filterShinjangSprayRowsByIncentiveRate({
+          shockwaveRows: [],
+          manualTherapyRows: [],
+          spraySettings,
+          targetRate: 15,
+        });
+        (spraySettings.prescriptions || []).forEach((prescription) => {
+          const key = normalizePrescriptionGroupKey(prescription);
+          if (!key) return;
+          const isHiddenSpray = (spraySettings.hidden_prescriptions || []).some(
+            (hidden) => normalizePrescriptionGroupKey(hidden) === key
+          );
+          if (isHiddenSpray) return;
+          const rateEntry = Object.entries(spraySettings.prescription_incentive_percentages || {}).find(
+            ([configKey]) => normalizePrescriptionGroupKey(configKey) === key
+          );
+          if (Number(rateEntry?.[1]) === 15) {
+            visiblePrescriptionSet.add(key);
+          }
+        });
+        spray15.prescriptions.forEach((prescription) => {
+          const key = normalizePrescriptionGroupKey(prescription);
+          if (key) visiblePrescriptionSet.add(key);
+        });
+      }
       const normalizedPriceMap = Object.fromEntries(
-        Object.entries(monthSettings.prescription_prices || {}).map(([key, amount]) => [
+        Object.entries({
+          ...effectiveManualPrices,
+          ...effectiveSprayPrices,
+        }).map(([key, amount]) => [
           normalizePrescriptionGroupKey(key),
           Number(amount) || 0,
         ])
@@ -268,12 +372,36 @@ export default function ManualTherapySixMonthStats({
         hiddenPrescriptionSet,
         visiblePrescriptionSet,
         normalizedPriceMap,
+        spraySettings,
       };
     });
     const summaryMap = Object.fromEntries(base.map((month) => [month.key, month]));
     const filterSet = selectedTherapistNames && selectedTherapistNames.length > 0 ? new Set(selectedTherapistNames) : null;
 
-    scheduleVerifiedLogs.forEach((log) => {
+    const pastShinjang15Rows = includeShinjang15
+      ? base
+          .filter((month) => month.key !== selectedMonthKey && month.spraySettings)
+          .flatMap((month) => {
+            const monthShockwave = shinjangShockwaveLogs.filter(
+              (row) => String(row?.date || '').startsWith(month.key)
+            );
+            const monthManual = logs.filter(
+              (row) => String(row?.date || '').startsWith(month.key)
+            );
+            return filterShinjangSprayRowsByIncentiveRate({
+              shockwaveRows: monthShockwave,
+              manualTherapyRows: monthManual,
+              spraySettings: month.spraySettings,
+              targetRate: 15,
+            }).rows;
+          })
+      : [];
+
+    const combinedLogs = pastShinjang15Rows.length > 0
+      ? [...scheduleVerifiedLogs, ...pastShinjang15Rows]
+      : scheduleVerifiedLogs;
+
+    combinedLogs.forEach((log) => {
       if (filterSet && !filterSet.has(log?.therapist_name)) return;
       const monthKey = String(log?.date || '').slice(0, 7);
       const target = summaryMap[monthKey];
@@ -303,12 +431,15 @@ export default function ManualTherapySixMonthStats({
       amount: summary.amount,
       newPatientCount: summary.newPatientCount,
     }));
-  }, [monthKeys, scheduleVerifiedLogs, settings, selectedTherapistNames]);
+  }, [includeShinjang15, isCryoAdjusted, logs, monthKeys, scheduleVerifiedLogs, selectedMonthKey, selectedTherapistNames, settings, shinjangShockwaveLogs]);
 
   return (
     <div className="sw-settlement-card sw-manual-summary-card">
       <div className="sw-settlement-header">
-        <h2>{recentPeriodLabel} 도수치료 결산/신환 현황</h2>
+        <h2>
+          {recentPeriodLabel} 도수치료 결산/신환 현황
+          {includeShinjang15 ? ' (신장분사 15% 포함)' : ''}
+        </h2>
         <div className="sw-settlement-meta sw-recent-period-control">
           <input
             type="text"

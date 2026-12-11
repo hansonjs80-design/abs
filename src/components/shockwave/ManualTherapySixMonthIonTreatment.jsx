@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { getRecentManualTherapyIonTreatmentMonths } from '../../lib/manualTherapyIonTreatmentUtils';
+import {
+  calculateIonTreatmentAmount,
+  getRecentManualTherapyIonTreatmentMonths,
+  ION_TREATMENT_UNIT_PRICE,
+} from '../../lib/manualTherapyIonTreatmentUtils';
 
 function digitsOnly(value) {
   return String(value ?? '').replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
@@ -11,7 +15,12 @@ function formatAmount(value) {
 }
 
 function createDrafts(settings, rows) {
-  return Object.fromEntries(rows.map((row) => [row.key, row.value]));
+  return Object.fromEntries(rows.map((row) => {
+    const count = digitsOnly(row.value?.count);
+    const storedAmount = digitsOnly(row.value?.amount);
+    const amount = storedAmount || (count ? calculateIonTreatmentAmount(count) : '');
+    return [row.key, { count, amount }];
+  }));
 }
 
 export default function ManualTherapySixMonthIonTreatment({
@@ -25,30 +34,47 @@ export default function ManualTherapySixMonthIonTreatment({
     [currentMonth, currentYear, settings]
   );
   const [drafts, setDrafts] = useState(() => createDrafts(settings, rows));
+  const draftsRef = useRef(drafts);
   const [savingKey, setSavingKey] = useState(null);
   const saveQueueRef = useRef(Promise.resolve());
 
   useEffect(() => {
-    setDrafts(createDrafts(settings, rows));
+    const nextDrafts = createDrafts(settings, rows);
+    draftsRef.current = nextDrafts;
+    setDrafts(nextDrafts);
   }, [rows, settings]);
 
   const updateDraft = (row, field, rawValue) => {
-    const value = field === 'amount' ? formatAmount(rawValue) : digitsOnly(rawValue);
-    setDrafts((current) => ({
-      ...current,
-      [row.key]: {
-        ...(current[row.key] || {}),
-        [field]: value,
-      },
-    }));
+    const nextEntry = field === 'count'
+      ? (() => {
+          const count = digitsOnly(rawValue);
+          return {
+            count,
+            amount: calculateIonTreatmentAmount(count),
+          };
+        })()
+      : {
+          ...(draftsRef.current[row.key] || { count: '', amount: '' }),
+          amount: formatAmount(rawValue),
+        };
+    const nextDrafts = {
+      ...draftsRef.current,
+      [row.key]: nextEntry,
+    };
+    draftsRef.current = nextDrafts;
+    setDrafts(nextDrafts);
   };
 
   const saveRow = (row) => {
-    const value = drafts[row.key] || { count: '', amount: '' };
+    const value = draftsRef.current[row.key] || { count: '', amount: '' };
+    const normalizedCount = digitsOnly(value.count);
+    const normalizedAmount = digitsOnly(value.amount)
+      || (normalizedCount ? calculateIonTreatmentAmount(normalizedCount) : '');
     const normalized = {
-      count: digitsOnly(value.count),
-      amount: digitsOnly(value.amount),
+      count: normalizedCount,
+      amount: normalizedAmount,
     };
+    draftsRef.current = { ...draftsRef.current, [row.key]: normalized };
     setDrafts((current) => ({ ...current, [row.key]: normalized }));
     setSavingKey(row.key);
     saveQueueRef.current = saveQueueRef.current
@@ -61,6 +87,9 @@ export default function ManualTherapySixMonthIonTreatment({
     <section className="sw-settlement-card sw-manual-summary-card sw-manual-ion-summary-card">
       <div className="sw-settlement-header">
         <h2>최근 6개월 이온치료 현황</h2>
+        <span style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>
+          1회 {ION_TREATMENT_UNIT_PRICE.toLocaleString('ko-KR')}원 자동계산
+        </span>
       </div>
       <div className="sw-six-month-summary-wrap">
         <table className="sw-summary-table sw-manual-ion-summary-table">

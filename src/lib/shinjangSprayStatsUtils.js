@@ -187,6 +187,81 @@ export function isWholeNumberShinjangSprayPrescription(value) {
   return Boolean(doseMatch && !doseMatch[1].includes('.'));
 }
 
+export function getShinjangSprayPrescriptionsByIncentiveRate(spraySettings = {}, targetRate) {
+  const rate = Number(targetRate);
+  if (!Number.isFinite(rate)) return [];
+  const hiddenPrescriptions = Array.isArray(spraySettings?.hidden_prescriptions)
+    ? spraySettings.hidden_prescriptions
+    : [];
+  const configured = Array.isArray(spraySettings?.prescriptions)
+    ? spraySettings.prescriptions.filter(Boolean)
+    : [];
+  const seen = new Set();
+  const matched = [];
+  configured.forEach((prescription) => {
+    if (!isShinjangSprayPrescription(prescription)) return;
+    if (isConfiguredPrescription(hiddenPrescriptions, prescription)) return;
+    const key = normalizePrescriptionKey(prescription);
+    if (!key || seen.has(key)) return;
+    const configuredRate = Math.max(
+      0,
+      Number(getNormalizedMapValue(spraySettings?.prescription_incentive_percentages, prescription)) || 0
+    );
+    if (configuredRate !== rate) return;
+    seen.add(key);
+    matched.push(prescription);
+  });
+  return matched;
+}
+
+export function filterShinjangSprayRowsByIncentiveRate({
+  shockwaveRows = [],
+  manualTherapyRows = [],
+  spraySettings = {},
+  monthlyShinjangTherapists = [],
+  targetRate,
+} = {}) {
+  const rate = Number(targetRate);
+  if (!Number.isFinite(rate)) return { prescriptions: [], rows: [] };
+  const merged = applyMonthlyShinjangSprayTherapists(
+    mergeShinjangSprayLogs({
+      shockwaveRows,
+      manualTherapyRows,
+      shockwavePrescriptionPrices: spraySettings?.prescription_prices,
+      manualTherapyPrescriptionPrices: spraySettings?.prescription_prices,
+      shockwaveCryoPrescriptions: spraySettings?.cryo_prescriptions,
+      shockwaveCryoPrices: spraySettings?.cryo_prices,
+      manualTherapyCryoPrescriptions: spraySettings?.cryo_prescriptions,
+      manualTherapyCryoPrices: spraySettings?.cryo_prices,
+    }),
+    monthlyShinjangTherapists
+  );
+  const hiddenPrescriptions = Array.isArray(spraySettings?.hidden_prescriptions)
+    ? spraySettings.hidden_prescriptions
+    : [];
+  const allPrescriptions = buildShinjangSprayPrescriptions({
+    configuredPrescriptions: spraySettings?.prescriptions,
+    rows: merged,
+  });
+  const matchingPrescriptions = allPrescriptions.filter((prescription) => {
+    if (isConfiguredPrescription(hiddenPrescriptions, prescription)) return false;
+    const configuredRate = Math.max(
+      0,
+      Number(getNormalizedMapValue(spraySettings?.prescription_incentive_percentages, prescription)) || 0
+    );
+    return configuredRate === rate;
+  });
+  const matchingKeys = new Set(matchingPrescriptions.map(normalizePrescriptionKey));
+  const configuredTherapistNames = Array.isArray(spraySettings?.therapist_names) && spraySettings.therapist_names.length > 0
+    ? new Set(spraySettings.therapist_names.map((name) => String(name || '').trim()).filter(Boolean))
+    : null;
+  const rows = merged.filter((row) => (
+    matchingKeys.has(normalizePrescriptionKey(row?.prescription))
+    && (!configuredTherapistNames || configuredTherapistNames.has(String(row?.therapist_name || '').trim()))
+  ));
+  return { prescriptions: matchingPrescriptions, rows };
+}
+
 export function mergeShinjangSprayLogs({
   shockwaveRows = [],
   manualTherapyRows = [],

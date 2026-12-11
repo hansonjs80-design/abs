@@ -1,5 +1,15 @@
 import { getMonthKey } from './settlementSettings.js';
 
+export const ION_TREATMENT_UNIT_PRICE = 8720;
+
+export function calculateIonTreatmentAmount(count, unitPrice = ION_TREATMENT_UNIT_PRICE) {
+  const digits = String(count ?? '').replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+  if (!digits) return '';
+  const numericCount = Number.parseInt(digits, 10);
+  if (!Number.isFinite(numericCount) || numericCount < 0) return '';
+  return String(numericCount * (Number(unitPrice) || ION_TREATMENT_UNIT_PRICE));
+}
+
 export function normalizeManualTherapyIonTreatment(value) {
   const count = String(value?.count ?? '').trim();
   const amount = String(value?.amount ?? '').trim();

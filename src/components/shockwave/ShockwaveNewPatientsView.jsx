@@ -1,21 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildDisplayTherapists } from '../../lib/therapistDisplayUtils';
 import { formatBodyPartPresetDisplayText } from '../../lib/bodyPartPresetUtils';
-
-function normalizePatientName(value) {
-  return String(value || '').replace(/\*/g, '').trim();
-}
-
-function toVisitNumber(value) {
-  const parsed = parseInt(String(value ?? '').trim(), 10);
-  return Number.isFinite(parsed) ? parsed : 1;
-}
-
-function formatMonthDay(dateText) {
-  const parts = String(dateText || '').split('-');
-  if (parts.length !== 3) return '';
-  return `${parts[1]}/${parts[2]}`;
-}
+import { buildNewPatientsSummary } from '../../lib/newPatientsSummaryUtils';
+import {
+  openStatsPatientHistory,
+  setActiveStatsPatientHistoryTarget,
+} from '../../lib/statsPatientHistoryEvent';
 
 export default function ShockwaveNewPatientsView({
   logs,
@@ -27,6 +17,28 @@ export default function ShockwaveNewPatientsView({
   monthlyTherapists,
   selectedTherapistNames,
 }) {
+  const [selectedPatientCellKey, setSelectedPatientCellKey] = useState(null);
+  const tableRef = useRef(null);
+
+  const clearPatientSelection = useCallback(() => {
+    setSelectedPatientCellKey(null);
+    setActiveStatsPatientHistoryTarget(null);
+  }, []);
+
+  useEffect(() => {
+    const handlePointerDownOutside = (event) => {
+      if (event.target?.closest?.('[data-preserve-schedule-selection="true"]')) return;
+      if (tableRef.current && !tableRef.current.contains(event.target)) {
+        clearPatientSelection();
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDownOutside);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDownOutside);
+      setActiveStatsPatientHistoryTarget(null);
+    };
+  }, [clearPatientSelection]);
+
   const safeTherapists = useMemo(() => (Array.isArray(therapists) ? therapists.filter(Boolean) : []), [therapists]);
   const allDisplayTherapists = useMemo(
     () => buildDisplayTherapists(safeTherapists, monthlyTherapists),
@@ -38,78 +50,12 @@ export default function ShockwaveNewPatientsView({
     return allDisplayTherapists.filter((t) => nameSet.has(t.name));
   }, [allDisplayTherapists, selectedTherapistNames]);
 
-  const summary = useMemo(() => {
-    const byTherapist = displayTherapists.map((therapist) => {
-      const therapistLogs = (logs || []).filter(
-        (log) => log?.therapist_name === therapist.name && normalizePatientName(log?.patient_name)
-      );
-
-      const grouped = new Map();
-
-      therapistLogs.forEach((log) => {
-        const cleanName = normalizePatientName(log?.patient_name);
-        if (!cleanName) return;
-
-        const current = grouped.get(cleanName) || {
-          hasNewMark: false,
-          firstDate: String(log?.date || ''),
-          latestDate: String(log?.date || ''),
-          latestVisitCount: toVisitNumber(log?.visit_count),
-          latestLogId: log.id,
-          bodyPart: String(log?.body_part || '').trim(),
-          patientName: cleanName,
-        };
-
-        const nextDate = String(log?.date || '');
-        const nextVisitCount = toVisitNumber(log?.visit_count);
-        const isNewMarked = String(log?.patient_name || '').includes('*');
-
-        current.hasNewMark = current.hasNewMark || isNewMarked;
-        if (nextDate && (!current.firstDate || nextDate < current.firstDate)) current.firstDate = nextDate;
-        if (
-          nextDate > current.latestDate ||
-          (nextDate === current.latestDate && nextVisitCount >= current.latestVisitCount)
-        ) {
-          current.latestDate = nextDate;
-          current.latestVisitCount = nextVisitCount;
-          current.latestLogId = log.id;
-          if (String(log?.body_part || '').trim()) current.bodyPart = String(log.body_part).trim();
-        } else if (!current.bodyPart && String(log?.body_part || '').trim()) {
-          current.bodyPart = String(log.body_part).trim();
-        }
-
-        grouped.set(cleanName, current);
-      });
-
-      const patients = Array.from(grouped.values())
-        .filter((item) => item.hasNewMark)
-        .sort((a, b) => {
-          if (a.firstDate !== b.firstDate) return a.firstDate.localeCompare(b.firstDate);
-          return a.patientName.localeCompare(b.patientName, 'ko');
-        })
-        .map((item) => ({
-          date: formatMonthDay(item.firstDate),
-          patientName: `${item.patientName}*`,
-          bodyPart: item.bodyPart || '-',
-          visitLabel: visitCountStatus?.isLoading ? '확인 중…' : visitCountDisplay?.[item.latestLogId] || `${item.latestVisitCount}회`,
-        }));
-
-      return {
-        therapist: { ...therapist, id: therapist.key || therapist.id || therapist.name, name: therapist.displayName || therapist.name },
-        patients,
-        totalCount: patients.length,
-      };
-    });
-
-    const maxRows = byTherapist.reduce((max, item) => Math.max(max, item.patients.length), 0);
-    const totalCount = byTherapist.reduce((sum, item) => sum + item.totalCount, 0);
-
-    return {
-      byTherapist,
-      maxRows,
-      totalCount,
-    };
-  }, [logs, displayTherapists, visitCountDisplay, visitCountStatus?.isLoading]);
+  const summary = useMemo(() => buildNewPatientsSummary({
+    logs,
+    displayTherapists,
+    visitCountDisplay,
+    visitCountStatus,
+  }), [logs, displayTherapists, visitCountDisplay, visitCountStatus]);
 
   const printColumnWidths = useMemo(() => {
     const therapistCount = Math.max(1, summary.byTherapist.length);
@@ -140,7 +86,7 @@ export default function ShockwaveNewPatientsView({
         </div>
 
         <div className="sw-settlement-table-wrap sw-compact-table-wrap">
-          <table className="sw-new-patient-table sw-compact-new-patient-table">
+          <table ref={tableRef} className="sw-new-patient-table sw-compact-new-patient-table">
             <colgroup>
               {printColumnWidths.map((width, index) => (
                 <col key={`new-patient-print-col-${index}`} style={{ width }} />
@@ -174,17 +120,45 @@ export default function ShockwaveNewPatientsView({
                     const patient = item.patients[rowIndex];
                     const toneClass = `therapist-tone-${therapistIndex % 5}-cell`;
                     const tKey = item?.therapist?.id || item?.therapist?.name || therapistIndex;
+                    const nameCellKey = `${tKey}-${rowIndex}-name`;
+                    const hasPatientTarget = Boolean(patient?.historyTarget);
+                    const isSelectedPatientCell = hasPatientTarget && selectedPatientCellKey === nameCellKey;
                     return [
-                      <td key={`${tKey}-${rowIndex}-date`} className={`${toneClass} ${therapistIndex > 0 ? 'therapist-group-start' : ''}`}>
+                      <td
+                        key={`${tKey}-${rowIndex}-date`}
+                        className={`${toneClass} ${therapistIndex > 0 ? 'therapist-group-start' : ''}`}
+                        onClick={clearPatientSelection}
+                      >
                         {patient?.date || ''}
                       </td>,
-                      <td key={`${tKey}-${rowIndex}-name`} className={`patient-name ${toneClass}`}>
+                      <td
+                        key={nameCellKey}
+                        className={`patient-name ${toneClass}${hasPatientTarget ? ' is-history-selectable' : ''}${isSelectedPatientCell ? ' is-selected-patient-cell' : ''}`}
+                        title={hasPatientTarget ? '더블클릭 또는 Ctrl/Cmd+F로 환자 스케줄 내역 보기' : undefined}
+                        onClick={hasPatientTarget ? () => {
+                          setSelectedPatientCellKey(nameCellKey);
+                          setActiveStatsPatientHistoryTarget(patient.historyTarget);
+                        } : clearPatientSelection}
+                        onDoubleClick={hasPatientTarget ? () => {
+                          setSelectedPatientCellKey(nameCellKey);
+                          setActiveStatsPatientHistoryTarget(patient.historyTarget);
+                          openStatsPatientHistory(patient.historyTarget);
+                        } : undefined}
+                      >
                         {patient?.patientName || ''}
                       </td>,
-                      <td key={`${tKey}-${rowIndex}-body`} className={toneClass}>
+                      <td
+                        key={`${tKey}-${rowIndex}-body`}
+                        className={toneClass}
+                        onClick={clearPatientSelection}
+                      >
                         {formatBodyPartPresetDisplayText(patient?.bodyPart)}
                       </td>,
-                      <td key={`${tKey}-${rowIndex}-visit`} className={`visit-count ${toneClass} therapist-group-end`}>
+                      <td
+                        key={`${tKey}-${rowIndex}-visit`}
+                        className={`visit-count ${toneClass} therapist-group-end`}
+                        onClick={clearPatientSelection}
+                      >
                         {patient?.visitLabel || ''}
                       </td>,
                     ];

@@ -513,6 +513,7 @@ export function buildManualTherapySettlementSummary({
   therapists = [],
   prescriptionPrices = {},
   incentivePercentage = 0,
+  prescriptionIncentivePercentages = null,
 } = {}) {
   const safeRows = Array.isArray(rows) ? rows.filter(Boolean) : [];
   const safePrescriptions = Array.isArray(prescriptions) ? prescriptions.filter(Boolean) : [];
@@ -526,7 +527,22 @@ export function buildManualTherapySettlementSummary({
       Number(amount) || 0,
     ])
   );
-  const incentiveRate = (Number(incentivePercentage) || 0) / 100;
+  const incentiveMap = prescriptionIncentivePercentages && typeof prescriptionIncentivePercentages === 'object'
+    ? new Map(
+        Object.entries(prescriptionIncentivePercentages).map(([prescription, rate]) => [
+          normalizePrescriptionKey(prescription),
+          Math.max(0, Number(rate) || 0),
+        ])
+      )
+    : null;
+  const defaultIncentivePercentage = Number(incentivePercentage) || 0;
+  const incentiveRate = defaultIncentivePercentage / 100;
+  const hasPerPrescriptionRateOverride = Boolean(
+    incentiveMap && safePrescriptions.some((prescription) => {
+      const key = normalizePrescriptionKey(prescription);
+      return incentiveMap.has(key) && incentiveMap.get(key) !== defaultIncentivePercentage;
+    })
+  );
 
   const summaryByTherapist = safeTherapists.map((therapist) => {
     const countsByPrescription = createEmptyPrescriptionCounts(safePrescriptions);
@@ -556,11 +572,23 @@ export function buildManualTherapySettlementSummary({
       0
     );
     const incentivesByPrescription = Object.fromEntries(
-      safePrescriptions.map((prescription) => [
-        prescription,
-        Math.round((amountsByPrescription[prescription] || 0) * incentiveRate),
-      ])
+      safePrescriptions.map((prescription) => {
+        const key = normalizePrescriptionKey(prescription);
+        const rate = incentiveMap && incentiveMap.has(key)
+          ? incentiveMap.get(key) / 100
+          : incentiveRate;
+        return [
+          prescription,
+          Math.round((amountsByPrescription[prescription] || 0) * rate),
+        ];
+      })
     );
+    const therapistIncentive = hasPerPrescriptionRateOverride
+      ? safePrescriptions.reduce(
+          (sum, prescription) => sum + (incentivesByPrescription[prescription] || 0),
+          0
+        )
+      : Math.round(amount * incentiveRate);
 
     return {
       therapist: {
@@ -573,7 +601,7 @@ export function buildManualTherapySettlementSummary({
       incentivesByPrescription,
       totalCount,
       amount,
-      incentive: Math.round(amount * incentiveRate),
+      incentive: therapistIncentive,
     };
   });
 

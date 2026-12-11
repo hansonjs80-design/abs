@@ -530,6 +530,64 @@ export function buildCombinedStatsMonthSummary({
   ]));
   const grandTotal = addTreatmentValues(Object.values(treatmentTotals));
 
+  const shockwaveRecentBase = includeShockwave
+    ? buildRecentTreatmentSummary(
+        shockwaveRows,
+        getVisibleStandardPrescriptions(shockwaveSettings),
+        getSettlementPrescriptionPrices(shockwaveSettings, applyCryoDeduction)
+      )
+    : buildRecentTreatmentSummary();
+  const manualRecentBase = includeManual
+    ? buildRecentTreatmentSummary(
+        manualTherapyRows,
+        getVisibleStandardPrescriptions(manualSettings),
+        getSettlementPrescriptionPrices(manualSettings, applyCryoDeduction)
+      )
+    : buildRecentTreatmentSummary();
+  const shinjangRecentBase = includeShinjang
+    ? buildRecentTreatmentSummary(
+        shinjangSourceRows,
+        shinjangResult.prescriptions,
+        {},
+        (row) => (applyCryoDeduction && row.is_cryo ? row.cryo_adjusted_unit_price : row.unit_price)
+      )
+    : buildRecentTreatmentSummary();
+  const getShinjangRatePrescriptions = (targetRate) => (
+    (shinjangResult.prescriptions || []).filter((prescription) => (
+      Math.max(0, Number(getMapValue(shinjangSettings?.prescription_incentive_percentages, prescription)) || 0) === targetRate
+    ))
+  );
+  const shinjang7Prescriptions = getShinjangRatePrescriptions(7);
+  const shinjang15Prescriptions = getShinjangRatePrescriptions(15);
+  const mergeRecentSummaries = (baseSummary, extraSummary) => {
+    const details = [
+      ...(Array.isArray(baseSummary?.details) ? baseSummary.details : []),
+      ...(Array.isArray(extraSummary?.details) ? extraSummary.details : []),
+    ];
+    return {
+      count: (Number(baseSummary?.count) || 0) + (Number(extraSummary?.count) || 0),
+      amount: (Number(baseSummary?.amount) || 0) + (Number(extraSummary?.amount) || 0),
+      newPatientCount: (Number(baseSummary?.newPatientCount) || 0) + (Number(extraSummary?.newPatientCount) || 0),
+      details,
+    };
+  };
+  const shinjang7RecentSummary = shinjang7Prescriptions.length > 0
+    ? buildRecentTreatmentSummary(
+        shinjangSourceRows,
+        shinjang7Prescriptions,
+        {},
+        (row) => (applyCryoDeduction && row.is_cryo ? row.cryo_adjusted_unit_price : row.unit_price)
+      )
+    : buildRecentTreatmentSummary();
+  const shinjang15RecentSummary = shinjang15Prescriptions.length > 0
+    ? buildRecentTreatmentSummary(
+        shinjangSourceRows,
+        shinjang15Prescriptions,
+        {},
+        (row) => (applyCryoDeduction && row.is_cryo ? row.cryo_adjusted_unit_price : row.unit_price)
+      )
+    : buildRecentTreatmentSummary();
+
   return {
     monthKey: `${Number(year)}-${String(Number(month)).padStart(2, '0')}`,
     label: `${Number(year)}년 ${String(Number(month)).padStart(2, '0')}월`,
@@ -541,16 +599,16 @@ export function buildCombinedStatsMonthSummary({
       manual_therapy: includeManual,
     },
     recentTreatments: {
+      shockwave: shockwaveRecentBase,
+      shinjang_spray: shinjangRecentBase,
+      manual_therapy: manualRecentBase,
+    },
+    recentTreatmentsWithShinjang: {
       shockwave: includeShockwave
-        ? buildRecentTreatmentSummary(shockwaveRows, getVisibleStandardPrescriptions(shockwaveSettings), getSettlementPrescriptionPrices(shockwaveSettings, applyCryoDeduction))
-        : buildRecentTreatmentSummary(),
-      shinjang_spray: includeShinjang
-        ? buildRecentTreatmentSummary(shinjangSourceRows, shinjangResult.prescriptions, {}, (row) => (
-            applyCryoDeduction && row.is_cryo ? row.cryo_adjusted_unit_price : row.unit_price
-          ))
+        ? mergeRecentSummaries(shockwaveRecentBase, shinjang7RecentSummary)
         : buildRecentTreatmentSummary(),
       manual_therapy: includeManual
-        ? buildRecentTreatmentSummary(manualTherapyRows, getVisibleStandardPrescriptions(manualSettings), getSettlementPrescriptionPrices(manualSettings, applyCryoDeduction))
+        ? mergeRecentSummaries(manualRecentBase, shinjang15RecentSummary)
         : buildRecentTreatmentSummary(),
     },
     shinjangIncentiveGroups,

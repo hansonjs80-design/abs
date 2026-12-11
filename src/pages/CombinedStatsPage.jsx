@@ -1,4 +1,5 @@
 import CombinedRecentTreatmentTable from '../components/shockwave/CombinedRecentTreatmentTable';
+import CombinedPatientAverageStats from '../components/shockwave/CombinedPatientAverageStats';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Printer, RefreshCw } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -426,6 +427,10 @@ export default function CombinedStatsPage() {
   const [recentTableVisibility, setRecentTableVisibility] = useState({ overall: true, shockwave: true, shinjang_spray: true, manual_therapy: true });
   const [recentViewMode, setRecentViewMode] = useState('total-only');
   const [recentTreatmentViewModes, setRecentTreatmentViewModes] = useState({});
+  const [recentShinjangApplied, setRecentShinjangApplied] = useState({
+    shockwave: false,
+    manual_therapy: false,
+  });
   const hasVisibleRecentDetails = (recentTableVisibility.overall && recentViewMode === 'detail') ||
     COMBINED_STATS_TREATMENTS.some(({ key }) => recentTableVisibility[key] && includedTreatments[key] && recentTreatmentViewModes[key] === 'detail');
   const [activeTab, setActiveTab] = useState('therapist'); // 'therapist' | 'summary' | 'settlement'
@@ -1045,9 +1050,27 @@ export default function CombinedStatsPage() {
     : (effectiveRecentLayout === 'vertical'
         ? (totalVisibleRecentCount === 5 ? (recentTableVisibility.overall ? 3 : 4) : visibleRecentTreatments.length)
         : (recentTableVisibility.overall ? 1 : 2));
-  const renderRecentTreatmentTable = ({ key, label }) => (
-    <CombinedRecentTreatmentTable key={key} treatment={key} label={label} periodLabel={recentPeriodLabel} cryoModeLabel={cryoModeLabel} summaries={recentRows} currentMonthKey={currentMonthKey} viewMode={recentTreatmentViewModes[key] || 'total-only'} onViewModeChange={(mode) => setRecentTreatmentViewModes((current) => ({ ...current, [key]: mode }))} />
-  );
+  const renderRecentTreatmentTable = ({ key, label }) => {
+    const supportsShinjangApply = key === 'shockwave' || key === 'manual_therapy';
+    const shinjangRateLabel = key === 'shockwave' ? '7%' : (key === 'manual_therapy' ? '15%' : '');
+    return (
+      <CombinedRecentTreatmentTable
+        key={key}
+        treatment={key}
+        label={label}
+        periodLabel={recentPeriodLabel}
+        cryoModeLabel={cryoModeLabel}
+        summaries={recentRows}
+        currentMonthKey={currentMonthKey}
+        viewMode={recentTreatmentViewModes[key] || 'total-only'}
+        onViewModeChange={(mode) => setRecentTreatmentViewModes((current) => ({ ...current, [key]: mode }))}
+        supportsShinjangApply={supportsShinjangApply}
+        applyShinjang={Boolean(recentShinjangApplied[key])}
+        onApplyShinjangChange={(checked) => setRecentShinjangApplied((current) => ({ ...current, [key]: checked }))}
+        shinjangRateLabel={shinjangRateLabel}
+      />
+    );
+  };
 
   return (
     <div className="combined-stats-page animate-fade-in">
@@ -1055,10 +1078,14 @@ export default function CombinedStatsPage() {
       <header className="combined-stats-header">
         <div className="combined-stats-header-title">
           <h1 data-print-suffix={`(${includedTreatmentSubtitle}의 크라이오 차감 ${applyCryoDeduction ? '적용' : '비적용'} 결산 입니다.)`}>
-            {currentYear}년 {String(currentMonth).padStart(2, '0')}월 {activeTab === 'settlement' ? '전체 결산' : '전체 통계'}
+            {activeTab === 'patient-avg'
+              ? '환자당 평균 치료 횟수 통계'
+              : `${currentYear}년 ${String(currentMonth).padStart(2, '0')}월 ${activeTab === 'settlement' ? '전체 결산' : '전체 통계'}`}
           </h1>
           <p>
-            {includedTreatmentSubtitle}의 크라이오 차감 {applyCryoDeduction ? '적용' : '비적용'} 결산 입니다.
+            {activeTab === 'patient-avg'
+              ? '달별·기간별·연별로 환자 1명당 충격파·도수치료·신장분사 평균 치료 횟수를 확인합니다.'
+              : `${includedTreatmentSubtitle}의 크라이오 차감 ${applyCryoDeduction ? '적용' : '비적용'} 결산 입니다.`}
           </p>
         </div>
         <div className="combined-stats-header-actions">
@@ -1129,25 +1156,38 @@ export default function CombinedStatsPage() {
               >
                 전체 결산
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'patient-avg'}
+                className={`combined-stats-nav-tab ${activeTab === 'patient-avg' ? 'is-active' : ''}`}
+                onClick={() => setActiveTab('patient-avg')}
+              >
+                환자당 평균 횟수
+              </button>
             </div>
-            <div className="combined-cryo-mode-tabs" role="group" aria-label="크라이오 차감 방식">
-              <button type="button" className={applyCryoDeduction ? 'is-active' : ''} aria-pressed={applyCryoDeduction} onClick={() => setApplyCryoDeduction(true)}>크라이오 차감 적용</button>
-              <button type="button" className={!applyCryoDeduction ? 'is-active' : ''} aria-pressed={!applyCryoDeduction} onClick={() => setApplyCryoDeduction(false)}>크라이오 차감 비적용</button>
-            </div>
-            <button
-              type="button"
-              className="combined-stats-refresh"
-              onClick={() => refreshData({ force: true })}
-              disabled={isLoading}
-            >
-              <RefreshCw size={16} className={isLoading ? 'spin-animation' : ''} />
-              {isLoading ? '새로 고침 중...' : '새로 고침'}
-            </button>
+            {activeTab !== 'patient-avg' && (
+              <>
+                <div className="combined-cryo-mode-tabs" role="group" aria-label="크라이오 차감 방식">
+                  <button type="button" className={applyCryoDeduction ? 'is-active' : ''} aria-pressed={applyCryoDeduction} onClick={() => setApplyCryoDeduction(true)}>크라이오 차감 적용</button>
+                  <button type="button" className={!applyCryoDeduction ? 'is-active' : ''} aria-pressed={!applyCryoDeduction} onClick={() => setApplyCryoDeduction(false)}>크라이오 차감 비적용</button>
+                </div>
+                <button
+                  type="button"
+                  className="combined-stats-refresh"
+                  onClick={() => refreshData({ force: true })}
+                  disabled={isLoading}
+                >
+                  <RefreshCw size={16} className={isLoading ? 'spin-animation' : ''} />
+                  {isLoading ? '새로 고침 중...' : '새로 고침'}
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
 
-      {currentSummary && activeTab !== 'settlement' && (
+      {currentSummary && activeTab !== 'settlement' && activeTab !== 'patient-avg' && (
         <section className="combined-kpi-strip" aria-label="월간 핵심 요약">
           <div className="combined-kpi-card">
             <div className="combined-kpi-label">총 치료 건수</div>
@@ -1585,6 +1625,16 @@ export default function CombinedStatsPage() {
         </div>
         </div>
         </>
+      )}
+
+      {activeTab === 'patient-avg' && (
+        <CombinedPatientAverageStats
+          currentYear={currentYear}
+          currentMonth={currentMonth}
+          settings={shockwaveSettings}
+          isAdmin={isAdmin}
+          includedTreatments={includedTreatments}
+        />
       )}
     </div>
   );

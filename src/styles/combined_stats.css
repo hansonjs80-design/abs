@@ -795,7 +795,7 @@
   font-weight: 850;
 }
 
-.combined-stats-recent-heading input {
+.combined-stats-recent-heading input:not([type="checkbox"]) {
   width: 118px;
   padding: 8px 10px;
   border: 1px solid #93c5fd;
@@ -2595,7 +2595,7 @@ body.settlement-print .combined-stats-summary-container .combined-treatment-brea
     white-space: nowrap !important;
   }
 
-  .combined-stats-dashboard--settlement .combined-stats-recent-heading input {
+  .combined-stats-dashboard--settlement .combined-stats-recent-heading input:not([type="checkbox"]) {
     width: 72px !important;
     height: 28px !important;
     padding: 2px 6px !important;
@@ -2918,4 +2918,280 @@ body.settlement-print .combined-stats-summary-container .combined-treatment-brea
   .combined-ion-treatment .sw-current-month-summary-row > * {
     background: #fffbeb !important;
   }
+}
+
+
+/* 신장분사 적용 / 신환 제외 체크박스 (전체 결산 & 환자당 평균 횟수 공통) */
+.combined-recent-shinjang-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s ease;
+}
+
+.combined-recent-shinjang-toggle:hover {
+  color: #0f172a;
+}
+
+.combined-recent-shinjang-toggle:has(input:checked) {
+  color: #0e7490;
+}
+
+.combined-recent-shinjang-toggle input[type="checkbox"] {
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  flex-shrink: 0;
+  accent-color: #0891b2;
+  cursor: pointer;
+}
+
+/* 환자당 평균 치료 횟수 통계 탭 */
+.combined-patient-avg-section {
+  max-width: 1550px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.combined-patient-avg-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+.combined-patient-avg-toolbar-left,
+.combined-patient-avg-toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.combined-patient-avg-year-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  background: #f8fafc;
+}
+
+.combined-patient-avg-year-label {
+  min-width: 60px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.combined-patient-avg-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+}
+
+.combined-patient-avg-icon-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.combined-patient-avg-period-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.combined-patient-avg-period-controls input[type="date"] {
+  padding: 5px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.combined-patient-avg-presets {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.combined-patient-avg-preset-btn {
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.combined-patient-avg-preset-btn:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.combined-patient-avg-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+}
+
+.combined-patient-avg-kpi-card {
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.combined-patient-avg-kpi-card--shockwave {
+  border-top: 3px solid #2563eb;
+}
+
+.combined-patient-avg-kpi-card--manual {
+  border-top: 3px solid #d97706;
+}
+
+.combined-patient-avg-kpi-card--shinjang {
+  border-top: 3px solid #0891b2;
+}
+
+.combined-patient-avg-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.combined-patient-avg-kpi-label {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.combined-patient-avg-kpi-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ecfeff;
+  border: 1px solid #a5f3fc;
+  color: #0e7490;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.combined-patient-avg-kpi-value {
+  font-size: 1.75rem;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  color: #0f172a;
+}
+
+.combined-patient-avg-kpi-sub {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.combined-patient-avg-desc {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.combined-patient-avg-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.combined-patient-avg-table th,
+.combined-patient-avg-table td {
+  padding: 10px 12px;
+  text-align: center;
+}
+
+.combined-patient-avg-group-start {
+  border-left: 1px solid #e2e8f0;
+}
+
+.combined-patient-avg-new-col {
+  width: 76px;
+  color: #475569;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.combined-patient-avg-new-cell {
+  width: 76px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f766e;
+  white-space: nowrap;
+}
+
+.combined-patient-avg-new-main {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #0f766e;
+}
+
+.combined-patient-avg-cell-main {
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.combined-patient-avg-cell-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.combined-patient-avg-unit-avg-row th,
+.combined-patient-avg-unit-avg-row td {
+  background: #f8fafc;
+  border-top: 2px solid #cbd5e1;
+  font-weight: 700;
+}
+
+.combined-patient-avg-total-row th,
+.combined-patient-avg-total-row td {
+  background: #f1f5f9;
+  border-top: 1px solid #cbd5e1;
+  font-weight: 800;
 }

@@ -74,6 +74,8 @@ export default function ShockwaveSettlementView({
   prescriptionPrices,
   cryoPrescriptions = [],
   cryoPrices = {},
+  extraCryoPrescriptions = [],
+  extraCryoPrices = {},
   incentivePercentage,
   incentivePercentages,
   hiddenIncentivePercentages = [],
@@ -88,17 +90,28 @@ export default function ShockwaveSettlementView({
   showRecentSummaries: allowRecentSummaries = true,
   showOnlyTherapistPrescriptions = false,
   viewModeStorageKey = SETTLEMENT_VIEW_MODE_STORAGE_KEY,
+  pricingMode: controlledPricingMode,
+  onPricingModeChange,
 }) {
   const [recentSummariesVisible, setRecentSummariesVisible] = useState(true);
   const showRecentSummaries = allowRecentSummaries && recentSummariesVisible;
   const [viewMode, setViewMode] = useState(() => readStoredViewMode(viewModeStorageKey)); // 'horizontal' | 'horizontal2' | 'vertical'
-  const [pricingMode, setPricingMode] = useState('standard'); // 'standard' | 'cryo'
+  const [internalPricingMode, setInternalPricingMode] = useState('standard'); // 'standard' | 'cryo'
+  const pricingMode = controlledPricingMode !== undefined ? controlledPricingMode : internalPricingMode;
+  const setPricingMode = useCallback((nextMode) => {
+    const normalized = nextMode === 'cryo' ? 'cryo' : 'standard';
+    if (typeof onPricingModeChange === 'function') {
+      onPricingModeChange(normalized);
+    } else {
+      setInternalPricingMode(normalized);
+    }
+  }, [onPricingModeChange]);
   const handleViewModeChange = useCallback((nextViewMode, nextPricingMode = 'standard') => {
     if (!VIEW_MODES.has(nextViewMode)) return;
     setViewMode(nextViewMode);
     setPricingMode(nextPricingMode === 'cryo' ? 'cryo' : 'standard');
     writeStoredViewMode(nextViewMode, viewModeStorageKey);
-  }, [viewModeStorageKey]);
+  }, [setPricingMode, viewModeStorageKey]);
   const isCryoAdjusted = pricingMode === 'cryo';
   const safeLogs = useMemo(() => (Array.isArray(logs) ? logs.filter(Boolean) : []), [logs]);
   const safeTherapists = useMemo(() => (Array.isArray(therapists) ? therapists.filter(Boolean) : []), [therapists]);
@@ -124,15 +137,25 @@ export default function ShockwaveSettlementView({
     }));
   }, [isCryoAdjusted, safeRecentMonthlySummaries]);
 
+  const mergedCryoPrescriptions = useMemo(() => (
+    Array.from(new Set([
+      ...(Array.isArray(cryoPrescriptions) ? cryoPrescriptions : []),
+      ...(Array.isArray(extraCryoPrescriptions) ? extraCryoPrescriptions : []),
+    ]))
+  ), [cryoPrescriptions, extraCryoPrescriptions]);
+  const mergedCryoPrices = useMemo(() => ({
+    ...(cryoPrices || {}),
+    ...(extraCryoPrices || {}),
+  }), [cryoPrices, extraCryoPrices]);
   const effectivePrescriptionPrices = useMemo(() => (
     isCryoAdjusted
       ? buildCryoAdjustedPrescriptionPrices({
         prescriptionPrices,
-        cryoPrescriptions,
-        cryoPrices,
+        cryoPrescriptions: mergedCryoPrescriptions,
+        cryoPrices: mergedCryoPrices,
       })
       : prescriptionPrices || {}
-  ), [cryoPrescriptions, cryoPrices, isCryoAdjusted, prescriptionPrices]);
+  ), [isCryoAdjusted, mergedCryoPrescriptions, mergedCryoPrices, prescriptionPrices]);
 
   const normalizedPriceMap = useMemo(() => {
     const entries = Object.entries(effectivePrescriptionPrices).map(([key, amount]) => [

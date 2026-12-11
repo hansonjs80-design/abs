@@ -19,13 +19,32 @@ export default function ManualTherapyStatsView({
   therapists,
   prescriptions = ['40분', '60분'],
   incentivePercentage = 0,
+  prescriptionIncentivePercentages = null,
   prescriptionPrices = {},
   cryoPrescriptions = [],
   cryoPrices = {},
+  extraCryoPrescriptions = [],
+  extraCryoPrices = {},
   monthlyTherapists,
   selectedTherapistNames,
+  isCryoAdjusted: controlledIsCryoAdjusted,
+  onIsCryoAdjustedChange,
+  includeShinjang15 = false,
+  onIncludeShinjang15Change,
+  isShinjangLoading = false,
 }) {
-  const [isCryoAdjusted, setIsCryoAdjusted] = useState(false);
+  const [internalIsCryoAdjusted, setInternalIsCryoAdjusted] = useState(false);
+  const isCryoAdjusted = controlledIsCryoAdjusted !== undefined
+    ? Boolean(controlledIsCryoAdjusted)
+    : internalIsCryoAdjusted;
+  const setIsCryoAdjusted = (nextValue) => {
+    const resolved = typeof nextValue === 'function' ? nextValue(isCryoAdjusted) : Boolean(nextValue);
+    if (typeof onIsCryoAdjustedChange === 'function') {
+      onIsCryoAdjustedChange(resolved);
+    } else {
+      setInternalIsCryoAdjusted(resolved);
+    }
+  };
   const safeLogs = useMemo(() => (Array.isArray(logs) ? logs.filter(Boolean) : []), [logs]);
   const safeTherapists = useMemo(() => (Array.isArray(therapists) ? therapists.filter((item) => item?.name) : []), [therapists]);
   const allDisplayTherapists = useMemo(
@@ -41,22 +60,33 @@ export default function ManualTherapyStatsView({
     if (Array.isArray(prescriptions)) return prescriptions.filter(Boolean);
     return ['40분', '60분'];
   }, [prescriptions]);
+  const mergedCryoPrescriptions = useMemo(() => (
+    Array.from(new Set([
+      ...(Array.isArray(cryoPrescriptions) ? cryoPrescriptions : []),
+      ...(Array.isArray(extraCryoPrescriptions) ? extraCryoPrescriptions : []),
+    ]))
+  ), [cryoPrescriptions, extraCryoPrescriptions]);
+  const mergedCryoPrices = useMemo(() => ({
+    ...(cryoPrices || {}),
+    ...(extraCryoPrices || {}),
+  }), [cryoPrices, extraCryoPrices]);
   const effectivePrescriptionPrices = useMemo(() => (
     isCryoAdjusted
       ? buildCryoAdjustedPrescriptionPrices({
         prescriptionPrices,
-        cryoPrescriptions,
-        cryoPrices,
+        cryoPrescriptions: mergedCryoPrescriptions,
+        cryoPrices: mergedCryoPrices,
       })
       : prescriptionPrices
-  ), [cryoPrescriptions, cryoPrices, isCryoAdjusted, prescriptionPrices]);
+  ), [isCryoAdjusted, mergedCryoPrescriptions, mergedCryoPrices, prescriptionPrices]);
   const settlement = useMemo(() => buildManualTherapySettlementSummary({
     rows: safeLogs,
     prescriptions: safePrescriptions,
     therapists: displayTherapists,
     prescriptionPrices: effectivePrescriptionPrices,
     incentivePercentage,
-  }), [displayTherapists, effectivePrescriptionPrices, incentivePercentage, safeLogs, safePrescriptions]);
+    prescriptionIncentivePercentages,
+  }), [displayTherapists, effectivePrescriptionPrices, incentivePercentage, prescriptionIncentivePercentages, safeLogs, safePrescriptions]);
 
   const showGrandTotal = settlement.summaryByTherapist.length > 1;
   const showPrescriptionBreakdown = safePrescriptions.length > 1;
@@ -76,15 +106,43 @@ export default function ManualTherapyStatsView({
       <div className="sw-settlement-card sw-manual-settlement-main-card">
         <div className="sw-settlement-header">
           <div className="sw-manual-settlement-heading">
-            <h2>{currentMonth}월 {isCryoAdjusted ? '도수치료 크라이오 반영 결산' : '도수치료 결산'}</h2>
-            <button
-              type="button"
-              className={`sw-manual-cryo-mode-button${isCryoAdjusted ? ' active' : ''}`}
-              aria-pressed={isCryoAdjusted}
-              onClick={() => setIsCryoAdjusted((current) => !current)}
-            >
-              크라이오 반영 통계
-            </button>
+            <h2>
+              {currentMonth}월 {isCryoAdjusted ? '도수치료 크라이오 반영 결산' : '도수치료 결산'}
+              {includeShinjang15 ? ' (신장분사 15% 포함)' : ''}
+            </h2>
+            <div className="sw-manual-settlement-controls" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {typeof onIncludeShinjang15Change === 'function' && (
+                <label
+                  className="settlement-recent-visibility-toggle"
+                  style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(includeShinjang15)}
+                    onChange={(event) => onIncludeShinjang15Change(event.target.checked)}
+                  />
+                  <span>신장분사 적용 (15%){isShinjangLoading ? ' 불러오는 중...' : ''}</span>
+                </label>
+              )}
+              <div className="sw-manual-cryo-mode-group" role="group" aria-label="크라이오 차감 방식" style={{ display: 'inline-flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className={`sw-manual-cryo-mode-button${isCryoAdjusted ? ' active' : ''}`}
+                  aria-pressed={isCryoAdjusted}
+                  onClick={() => setIsCryoAdjusted(true)}
+                >
+                  크라이오 반영 통계
+                </button>
+                <button
+                  type="button"
+                  className={`sw-manual-cryo-mode-button${!isCryoAdjusted ? ' active' : ''}`}
+                  aria-pressed={!isCryoAdjusted}
+                  onClick={() => setIsCryoAdjusted(false)}
+                >
+                  크라이오 비적용
+                </button>
+              </div>
+            </div>
           </div>
           <div className="sw-settlement-meta">
             <span className="sw-settlement-meta-total">총 {formatCount(settlement.grandTotalCount)}</span>

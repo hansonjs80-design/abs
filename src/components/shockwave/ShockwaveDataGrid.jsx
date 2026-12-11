@@ -8,6 +8,25 @@ import { formatBodyPartPresetDisplayText } from '../../lib/bodyPartPresetUtils';
 import { getPrescriptionColor } from '../../lib/schedulerUtils';
 import { stripPatientPrescriptionTag } from '../../lib/shockwaveSyncUtils';
 import {
+  openStatsPatientHistory,
+  resolveGridRowPatientHistoryTarget,
+  setActiveStatsPatientHistoryTarget,
+} from '../../lib/statsPatientHistoryEvent';
+import {
+  buildVisitHistoryCacheKey,
+  buildVisitPrescriptionBreakdown,
+  matchesVisitHistoryPatient,
+} from '../../lib/visitPrescriptionBreakdownUtils';
+import { isShinjangSprayPrescription } from '../../lib/shinjangSprayStatsUtils';
+import { createStatsMemoryCache, DEFAULT_STATS_CACHE_TTL_MS } from '../../lib/statsMemoryCache';
+
+const VISIT_TOOLTIP_HOVER_DEBOUNCE_MS = 180;
+const visitPrescriptionHistoryCache = createStatsMemoryCache({
+  ttlMs: DEFAULT_STATS_CACHE_TTL_MS,
+  invalidateEvents: ['clinic-stats-updated'],
+});
+const visitPrescriptionInFlightRequests = new Map();
+import {
   buildTherapistPrescriptionDisplayGroups,
   buildShockwaveCountSummaries,
   toStatsPrescriptionCount,
@@ -729,9 +748,135 @@ export default function ShockwaveDataGrid({
     });
   }, []);
 
-  const hideCountTooltip = useCallback(() => {
-    setCountTooltip(null);
+  const visitTooltipHoverRef = useRef(null);
+  const visitTooltipDebounceTimerRef = useRef(null);
+  const clearVisitTooltipTimer = useCallback(() => {
+    if (visitTooltipDebounceTimerRef.current) {
+      clearTimeout(visitTooltipDebounceTimerRef.current);
+      visitTooltipDebounceTimerRef.current = null;
+    }
   }, []);
+  useEffect(() => () => {
+    clearVisitTooltipTimer();
+  }, [clearVisitTooltipTimer]);
+  const hideCountTooltip = useCallback(() => {
+    clearVisitTooltipTimer();
+    visitTooltipHoverRef.current = null;
+    setCountTooltip(null);
+  }, [clearVisitTooltipTimer]);
+
+  const showVisitPrescriptionTooltip = useCallback((targetEl, row) => {
+    clearVisitTooltipTimer();
+    const patientTarget = resolveGridRowPatientHistoryTarget(row);
+    const baseCacheKey = buildVisitHistoryCacheKey(row);
+    if (!targetEl || !patientTarget || !baseCacheKey) return;
+
+    const rowIsShinjang = isShinjangSprayPrescription(row?.prescription);
+    const treatmentScope = (isShinjangSpray || rowIsShinjang)
+      ? 'shinjang_spray'
+      : (tableName === 'manual_therapy_patient_logs' ? 'manual_therapy' : 'shockwave');
+    const queryTables = treatmentScope === 'shinjang_spray'
+      ? ['shockwave_patient_logs', 'manual_therapy_patient_logs']
+      : [treatmentScope === 'manual_therapy' ? 'manual_therapy_patient_logs' : 'shockwave_patient_logs'];
+    const cacheKey = `${treatmentScope}|${baseCacheKey}`;
+    const hoverToken = `${cacheKey}|${row?.date || ''}|${row?.id || ''}|${Date.now()}`;
+    visitTooltipHoverRef.current = hoverToken;
+
+    const visitLabel = String(row?.visit_count || '').trim();
+    const headerTitle = `${patientTarget.patientName || patientTarget.chartNumber}${visitLabel ? (visitLabel === '-' ? ' · (-)' : ` · ${visitLabel}회차`) : ''}`;
+    const getColor = (prescription) => getPrescriptionColor(prescription, settings);
+
+    const renderFromHistory = (historyRows, isLoadingExtra = false) => {
+      const breakdown = buildVisitPrescriptionBreakdown({
+        historyRows,
+        targetRow: row,
+        treatmentScope,
+        getPrescriptionColorFn: getColor,
+      });
+      if (breakdown.items.length === 0 && !isLoadingExtra) return;
+      showCountTooltip(targetEl, {
+        layout: 'list',
+        date: headerTitle,
+        summaryLabel: isLoadingExtra
+          ? `누적 ${breakdown.totalCount}회 (전체 이력 조회 중...)`
+          : `누적 ${breakdown.totalCount}회`,
+        unit: '회',
+        items: breakdown.items.length > 0
+          ? breakdown.items
+          : [{ label: '이력 조회 중...', count: '' }],
+        backgroundColor: '#ffffff',
+        tooltipAccentColor: '#2563eb',
+      });
+    };
+
+    const currentMonthMatchingRows = safeInputLogs
+      .filter((item) => matchesVisitHistoryPatient(item, row))
+      .map((item) => ({
+        ...item,
+        _table: item?._table || tableName,
+      }));
+
+    // 1회차는 현재 행 정보만으로 충분하므로 DB 조회 생략
+    if (visitLabel === '1' && currentMonthMatchingRows.length > 0) {
+      renderFromHistory(currentMonthMatchingRows, false);
+      return;
+    }
+
+    const cachedHistory = visitPrescriptionHistoryCache.get(cacheKey);
+    if (Array.isArray(cachedHistory)) {
+      renderFromHistory(cachedHistory, false);
+      return;
+    }
+
+    // 즉시 현재 월 데이터로 미리보기 표시 후, 일정 시간 머무를 때만 DB 조회
+    renderFromHistory(currentMonthMatchingRows, true);
+
+    visitTooltipDebounceTimerRef.current = setTimeout(async () => {
+      visitTooltipDebounceTimerRef.current = null;
+      if (visitTooltipHoverRef.current !== hoverToken) return;
+
+      try {
+        let requestPromise = visitPrescriptionInFlightRequests.get(cacheKey);
+        if (!requestPromise) {
+          const fields = 'id,date,patient_name,chart_number,prescription,prescription_count,scheduler_cell_key,created_at';
+          const buildQuery = (table) => {
+            let query = supabase.from(table).select(fields);
+            if (patientTarget.chartNumber) {
+              query = query.eq('chart_number', patientTarget.chartNumber);
+            } else if (patientTarget.patientName) {
+              query = query.ilike('patient_name', `%${patientTarget.patientName}%`);
+            }
+            return query.order('date', { ascending: true }).order('id', { ascending: true }).limit(1000);
+          };
+          requestPromise = Promise.all(
+            queryTables.map(async (table) => {
+              const res = await buildQuery(table);
+              return Array.isArray(res?.data) ? res.data.map((item) => ({ ...item, _table: table })) : [];
+            })
+          )
+            .then((results) => {
+              const merged = [...results.flat(), ...currentMonthMatchingRows];
+              visitPrescriptionHistoryCache.set(cacheKey, merged);
+              return merged;
+            })
+            .finally(() => {
+              visitPrescriptionInFlightRequests.delete(cacheKey);
+            });
+          visitPrescriptionInFlightRequests.set(cacheKey, requestPromise);
+        }
+
+        const combinedHistory = await requestPromise;
+        if (visitTooltipHoverRef.current === hoverToken) {
+          renderFromHistory(combinedHistory, false);
+        }
+      } catch (error) {
+        console.error('회차별 처방 이력 조회 실패:', error);
+        if (visitTooltipHoverRef.current === hoverToken) {
+          renderFromHistory(currentMonthMatchingRows, false);
+        }
+      }
+    }, VISIT_TOOLTIP_HOVER_DEBOUNCE_MS);
+  }, [clearVisitTooltipTimer, isShinjangSpray, safeInputLogs, settings, showCountTooltip, tableName]);
 
   const selNorm = sel ? {
     r1: Math.min(sel.r1, sel.r2), c1: Math.min(sel.c1, sel.c2),
@@ -1441,6 +1586,22 @@ export default function ShockwaveDataGrid({
       }
       if (!focus) return;
       let { r, c } = focus;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF')) {
+        if (wrapRef.current && wrapRef.current.offsetParent !== null) {
+          const target = resolveGridRowPatientHistoryTarget(gridData[r]);
+          if (target) {
+            e.preventDefault();
+            e.stopPropagation();
+            openStatsPatientHistory(target);
+            return;
+          }
+        }
+      }
+      if (e.key === 'Escape') {
+        setFocus(null);
+        setSel(null);
+        return;
+      }
       const isWholeRowSelected = !!selNorm && selNorm.r1 === selNorm.r2 && selNorm.r1 === r && selNorm.c1 === 0 && selNorm.c2 === totalColCount - 1;
       if (e.key === 'ArrowUp') r = Math.max(0, r - 1);
       if (e.key === 'ArrowDown') r = Math.min(gridData.length - 1, r + 1);
@@ -1482,6 +1643,27 @@ export default function ShockwaveDataGrid({
     window.addEventListener('keydown', kd);
     return () => window.removeEventListener('keydown', kd);
   }, [clipboardSource, doCopy, doDelete, doDeleteRow, doUndo, editing, finishEdit, focus, gridData, handleMerge, handleUnmerge, insertDraftRow, readOnly, sel, selNorm, startEdit, totalColCount, totalCountColIndex, ctxMenu]);
+
+  useEffect(() => {
+    const handleOutsideClick = (event) => {
+      if (!focus && !sel) return;
+      if (wrapRef.current?.contains(event.target)) return;
+      if (event.target?.closest?.('[data-preserve-schedule-selection="true"]')) return;
+      setFocus(null);
+      setSel(null);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [focus, sel]);
+
+  useEffect(() => {
+    const isVisible = Boolean(wrapRef.current && wrapRef.current.offsetParent !== null);
+    const target = isVisible && focus && gridData[focus.r]
+      ? resolveGridRowPatientHistoryTarget(gridData[focus.r])
+      : null;
+    setActiveStatsPatientHistoryTarget(target);
+    return () => setActiveStatsPatientHistoryTarget(null);
+  }, [focus, gridData]);
 
   const scrollToTodayRow = useCallback(() => {
     const todayRowIndex = findNearestDateRowIndex(gridData, todayDateKey);
@@ -1928,8 +2110,19 @@ export default function ShockwaveDataGrid({
                 const isSel = inSel(ri, ci);
                 const isFoc = focus?.r === ri && focus?.c === ci;
                 const isEdit = editing?.r === ri && editing?.c === ci;
+                const isPatientNameCol = ci < FIXED_FIELDS.length && FIXED_FIELDS[ci]?.field === 'patient_name';
+                const isVisitCountCol = ci < FIXED_FIELDS.length && FIXED_FIELDS[ci]?.field === 'visit_count';
+                const patientHistoryTarget = isPatientNameCol
+                  ? resolveGridRowPatientHistoryTarget(row)
+                  : null;
+                const canHoverVisitBreakdown = Boolean(
+                  isVisitCountCol
+                  && !isEdit
+                  && String(row?.visit_count || '').trim()
+                  && resolveGridRowPatientHistoryTarget(row)
+                );
                 let val = getVal(row, ci);
-                if (ci < FIXED_FIELDS.length && FIXED_FIELDS[ci]?.field === 'patient_name' && !isEdit) {
+                if (isPatientNameCol && !isEdit) {
                   val = stripPatientPrescriptionTag(val);
                 } else if (ci < FIXED_FIELDS.length && FIXED_FIELDS[ci]?.field === 'body_part' && !isEdit) {
                   val = formatBodyPartPresetDisplayText(val);
@@ -1959,6 +2152,8 @@ export default function ShockwaveDataGrid({
                 if (isDateCol) cls += ' gc-date-cell';
                 if (isSingleDateGroupMergedCol) cls += ' gc-single-date-group';
                 if (ci === FIXED_FIELDS.length - 1) cls += ' fixed-field-last';
+                if (patientHistoryTarget) cls += ' gc-patient-name-cell';
+                if (canHoverVisitBreakdown) cls += ' gc-visit-hoverable';
                 if (clipboardSource && ri >= clipboardSource.r1 && ri <= clipboardSource.r2 && ci >= clipboardSource.c1 && ci <= clipboardSource.c2) {
                     cls += clipboardSource.mode === 'cut' ? ' gc-cut-source' : ' gc-copy-source';
                 }
@@ -2107,11 +2302,17 @@ export default function ShockwaveDataGrid({
                     onMouseDown={e => (ci === 0 ? onRowHeaderMouseDown(e, ri) : onMouseDown(e, ri, ci))}
                     onMouseEnter={(e) => {
                       onMouseEnter(ri, ci);
-                      if (cellTooltipData) showCountTooltip(e.currentTarget, cellTooltipData);
+                      if (canHoverVisitBreakdown) {
+                        showVisitPrescriptionTooltip(e.currentTarget, row);
+                      } else if (cellTooltipData) {
+                        showCountTooltip(e.currentTarget, cellTooltipData);
+                      }
                     }}
-                    onMouseLeave={cellTooltipData ? hideCountTooltip : undefined}
+                    onMouseLeave={(canHoverVisitBreakdown || cellTooltipData) ? hideCountTooltip : undefined}
                     onDoubleClick={() => {
-                      if (canFilterDateNewPatients) {
+                      if (patientHistoryTarget && readOnly) {
+                        openStatsPatientHistory(patientHistoryTarget);
+                      } else if (canFilterDateNewPatients) {
                         toggleNewPatientFilter(row.date);
                       } else if (readOnly && ci >= FIXED_FIELDS.length && ci < totalCountColIndex) {
                         const colInfo = getTherapistPrescriptionColumn(ci);

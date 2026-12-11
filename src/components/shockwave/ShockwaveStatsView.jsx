@@ -2,7 +2,11 @@ import useShockwaveVisitDisplay from '../../hooks/useShockwaveVisitDisplay';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { supabase } from '../../lib/supabaseClient';
-import { syncTodayShockwaveScheduleToStats, syncMonthShockwaveScheduleToStats } from '../../lib/shockwaveSyncUtils';
+import {
+  stripPatientPrescriptionTag,
+  syncTodayShockwaveScheduleToStats,
+  syncMonthShockwaveScheduleToStats,
+} from '../../lib/shockwaveSyncUtils';
 import { useToast } from '../common/Toast';
 import { useSchedule } from '../../contexts/ScheduleContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -18,6 +22,7 @@ import SettlementSettingsPanel from './SettlementSettingsPanel';
 import {
   buildPrescriptionClassificationSignature,
   getEffectiveSettlementSettings,
+  getEffectiveShinjangSpraySettings,
 } from '../../lib/settlementSettings';
 import { formatRecentPeriodLabel, parseRecentPeriodMonths } from '../../lib/recentPeriodUtils';
 import { isAdminUser } from '../../lib/authPermissions';
@@ -46,7 +51,11 @@ import {
   shouldKeepStatsSectionMounted,
   shouldPrepareStatsSecondarySections,
 } from '../../lib/statsSectionLoadingUtils';
-import { isShinjangSprayPrescription } from '../../lib/shinjangSprayStatsUtils';
+import {
+  filterShinjangSprayRowsByIncentiveRate,
+  getShinjangSprayPrescriptionsByIncentiveRate,
+  isShinjangSprayPrescription,
+} from '../../lib/shinjangSprayStatsUtils';
 import { getScheduleItemTreatmentGroup } from '../../lib/prescriptionScheduleSettings';
 
 class ShockwaveStatsErrorBoundary extends React.Component {
@@ -162,6 +171,9 @@ export default function ShockwaveStatsView({
     Boolean(shockwaveSettings?.id) && shockwaveSettings.id !== DEFAULT_SETTINGS_ID
   ));
   const [activeSection, setActiveSection] = useState('grid');
+  const [includeShinjang7, setIncludeShinjang7] = useState(false);
+  const [settlementPricingMode, setSettlementPricingMode] = useState('standard'); // 'standard' | 'cryo'
+  const isCryoAdjusted = settlementPricingMode === 'cryo';
   const isPrimaryLoading = isLogsLoading || isScheduleLoading || isCurrentSyncing;
   const isLoading = isPrimaryLoading || (activeSection === 'settlement' && isRecentLogsLoading);
   const [recentPeriodInput, setRecentPeriodInput] = useState('최근 6개월');
@@ -193,11 +205,44 @@ export default function ShockwaveStatsView({
     ),
     [isManualTherapyShockwaveLog, safeLogs]
   );
+  const effectiveShinjangSettings = useMemo(
+    () => getEffectiveShinjangSpraySettings(shockwaveSettings, currentYear, currentMonth),
+    [currentMonth, currentYear, shockwaveSettings]
+  );
+  const shinjang7Bundle = useMemo(() => {
+    if (!includeShinjang7) return { prescriptions: [], rows: [] };
+    const configured7 = getShinjangSprayPrescriptionsByIncentiveRate(effectiveShinjangSettings, 7);
+    const filtered = filterShinjangSprayRowsByIncentiveRate({
+      shockwaveRows: safeLogs,
+      manualTherapyRows: [],
+      spraySettings: effectiveShinjangSettings,
+      targetRate: 7,
+    });
+    const combinedPrescriptions = [];
+    const seen = new Set();
+    [...configured7, ...filtered.prescriptions].forEach((prescription) => {
+      const key = normalizePrescriptionKey(prescription);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      combinedPrescriptions.push(prescription);
+    });
+    return {
+      prescriptions: combinedPrescriptions,
+      rows: filtered.rows,
+    };
+  }, [effectiveShinjangSettings, includeShinjang7, safeLogs]);
+  const effectiveShockwaveLogs = useMemo(() => {
+    if (!includeShinjang7 || shinjang7Bundle.rows.length === 0) return visibleShockwaveLogs;
+    return [...visibleShockwaveLogs, ...shinjang7Bundle.rows].sort((a, b) => (
+      String(a?.date || '').localeCompare(String(b?.date || ''))
+      || String(a?.created_at || '').localeCompare(String(b?.created_at || ''))
+    ));
+  }, [includeShinjang7, shinjang7Bundle.rows, visibleShockwaveLogs]);
   const newPatientVisitLogs = useMemo(() => {
-    const patientKey = (row) => String(row.chart_number || '').trim() || String(row.patient_name || '').replace(/\*/g, '').trim();
-    const newPatients = new Set(visibleShockwaveLogs.filter((row) => String(row.patient_name || '').includes('*')).map(patientKey));
-    return visibleShockwaveLogs.filter((row) => newPatients.has(patientKey(row)));
-  }, [visibleShockwaveLogs]);
+    const patientKey = (row) => String(row.chart_number || '').trim() || stripPatientPrescriptionTag(String(row.patient_name || '')).replace(/\*/g, '').trim();
+    const newPatients = new Set(effectiveShockwaveLogs.filter((row) => String(row.patient_name || '').includes('*')).map(patientKey));
+    return effectiveShockwaveLogs.filter((row) => newPatients.has(patientKey(row)));
+  }, [effectiveShockwaveLogs]);
   const visitCountDisplay = useShockwaveVisitDisplay(newPatientVisitLogs, shockwaveSettings, currentYear, currentMonth, activeSection === 'new-patients');
   const visibleRecentLogs = useMemo(
     () => (Array.isArray(recentLogs) ? recentLogs : []).filter(
@@ -242,6 +287,25 @@ export default function ShockwaveStatsView({
     () => effectiveSettlementSettings.prescription_prices,
     [effectiveSettlementSettings]
   );
+  const effectiveSettlementPrescriptions = useMemo(() => {
+    if (!includeShinjang7 || shinjang7Bundle.prescriptions.length === 0) return settlementPrescriptions;
+    const seen = new Set(settlementPrescriptions.map(normalizePrescriptionKey));
+    const merged = [...settlementPrescriptions];
+    shinjang7Bundle.prescriptions.forEach((prescription) => {
+      const key = normalizePrescriptionKey(prescription);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      merged.push(prescription);
+    });
+    return merged;
+  }, [includeShinjang7, settlementPrescriptions, shinjang7Bundle.prescriptions]);
+  const effectiveSettlementPrices = useMemo(() => {
+    if (!includeShinjang7) return settlementPrices;
+    return {
+      ...(settlementPrices || {}),
+      ...(effectiveShinjangSettings.prescription_prices || {}),
+    };
+  }, [effectiveShinjangSettings.prescription_prices, includeShinjang7, settlementPrices]);
   const incentivePercentage = useMemo(
     () => effectiveSettlementSettings.incentive_percentage,
     [effectiveSettlementSettings]
@@ -280,12 +344,25 @@ export default function ShockwaveStatsView({
     return keys;
   }, [currentLogsReady, memos, visibleShockwaveLogs]);
   const gridPrescriptions = useMemo(() => {
-    if (gridPrescriptionKeys.size === 0) return settlementPrescriptions;
-    const filtered = settlementPrescriptions.filter((prescription) => (
-      gridPrescriptionKeys.has(normalizePrescriptionKey(prescription))
-    ));
-    return filtered.length > 0 ? filtered : settlementPrescriptions;
-  }, [gridPrescriptionKeys, settlementPrescriptions]);
+    const baseGrid = gridPrescriptionKeys.size === 0
+      ? settlementPrescriptions
+      : (() => {
+          const filtered = settlementPrescriptions.filter((prescription) => (
+            gridPrescriptionKeys.has(normalizePrescriptionKey(prescription))
+          ));
+          return filtered.length > 0 ? filtered : settlementPrescriptions;
+        })();
+    if (!includeShinjang7 || shinjang7Bundle.prescriptions.length === 0) return baseGrid;
+    const seen = new Set(baseGrid.map(normalizePrescriptionKey));
+    const merged = [...baseGrid];
+    shinjang7Bundle.prescriptions.forEach((prescription) => {
+      const key = normalizePrescriptionKey(prescription);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      merged.push(prescription);
+    });
+    return merged;
+  }, [gridPrescriptionKeys, includeShinjang7, settlementPrescriptions, shinjang7Bundle.prescriptions]);
   const scheduleLayoutSettingsKey = useMemo(
     () => JSON.stringify({
       start_time: shockwaveSettings?.start_time,
@@ -875,6 +952,17 @@ export default function ShockwaveStatsView({
     );
   }, [currentLogsReady, currentMonth, currentYear, visibleRecentLogs, visibleShockwaveLogs]);
 
+  const recentRawLogsForSummaries = useMemo(() => {
+    const safeRecent = Array.isArray(recentLogs) ? recentLogs : [];
+    if (!currentLogsReady) return safeRecent;
+    return replaceLogsForStatsMonth(
+      safeRecent,
+      currentYear,
+      currentMonth,
+      safeLogs
+    );
+  }, [currentLogsReady, currentMonth, currentYear, recentLogs, safeLogs]);
+
   const recentMonthlySummaries = useMemo(() => {
     return Array.from({ length: recentPeriodMonths }, (_, index) => {
       const targetDate = new Date(currentYear, currentMonth - 1 - index, 1);
@@ -884,25 +972,51 @@ export default function ShockwaveStatsView({
 
       const monthlyLogs = recentLogsForSummaries.filter((log) => String(log?.date || '').startsWith(monthKey));
       const monthSettings = getEffectiveSettlementSettings(shockwaveSettings, year, month, 'shockwave');
+      const monthSpraySettings = includeShinjang7
+        ? getEffectiveShinjangSpraySettings(shockwaveSettings, year, month)
+        : null;
       const monthHiddenPrescriptions = new Set(monthSettings.hidden_prescriptions || []);
       const monthPrescriptionKeys = new Set(
         (monthSettings.prescriptions || [])
           .filter((prescription) => prescription && !monthHiddenPrescriptions.has(prescription))
           .map(normalizePrescriptionKey)
       );
-      const settlementLogs = monthlyLogs.filter((log) => monthPrescriptionKeys.has(normalizePrescriptionKey(log?.prescription)));
+      const baseSettlementLogs = monthlyLogs.filter((log) => monthPrescriptionKeys.has(normalizePrescriptionKey(log?.prescription)));
+      const extraShinjang7Logs = monthSpraySettings
+        ? filterShinjangSprayRowsByIncentiveRate({
+            shockwaveRows: recentRawLogsForSummaries.filter((log) => String(log?.date || '').startsWith(monthKey)),
+            manualTherapyRows: [],
+            spraySettings: monthSpraySettings,
+            targetRate: 7,
+          }).rows
+        : [];
+      const settlementLogs = extraShinjang7Logs.length > 0
+        ? [...baseSettlementLogs, ...extraShinjang7Logs]
+        : baseSettlementLogs;
       const totalCount = settlementLogs.reduce((sum, log) => sum + toStatsPrescriptionCount(log?.prescription_count), 0);
+      const mergedMonthPrices = {
+        ...(monthSettings.prescription_prices || {}),
+        ...(monthSpraySettings?.prescription_prices || {}),
+      };
+      const mergedMonthCryoPrescriptions = Array.from(new Set([
+        ...(Array.isArray(monthSettings.cryo_prescriptions) ? monthSettings.cryo_prescriptions : []),
+        ...(Array.isArray(monthSpraySettings?.cryo_prescriptions) ? monthSpraySettings.cryo_prescriptions : []),
+      ]));
+      const mergedMonthCryoPrices = {
+        ...(monthSettings.cryo_prices || {}),
+        ...(monthSpraySettings?.cryo_prices || {}),
+      };
       const monthPriceMap = Object.fromEntries(
-        Object.entries(monthSettings.prescription_prices || {}).map(([key, value]) => [
+        Object.entries(mergedMonthPrices).map(([key, value]) => [
           normalizePrescriptionKey(key),
           Number(value) || 0,
         ])
       );
       const monthCryoAdjustedPriceMap = Object.fromEntries(
         Object.entries(buildCryoAdjustedPrescriptionPrices({
-          prescriptionPrices: monthSettings.prescription_prices,
-          cryoPrescriptions: monthSettings.cryo_prescriptions,
-          cryoPrices: monthSettings.cryo_prices,
+          prescriptionPrices: mergedMonthPrices,
+          cryoPrescriptions: mergedMonthCryoPrescriptions,
+          cryoPrices: mergedMonthCryoPrices,
         })).map(([key, value]) => [
           normalizePrescriptionKey(key),
           Number(value) || 0,
@@ -927,7 +1041,7 @@ export default function ShockwaveStatsView({
         newPatientCount,
       };
     });
-  }, [currentYear, currentMonth, recentLogsForSummaries, shockwaveSettings, recentPeriodMonths]);
+  }, [currentYear, currentMonth, includeShinjang7, recentLogsForSummaries, recentRawLogsForSummaries, shockwaveSettings, recentPeriodMonths]);
 
   const handleSaveSettlementSettings = useCallback(async (nextSettings) => {
     const ok = await saveShockwaveSettings(nextSettings);
@@ -1131,18 +1245,52 @@ export default function ShockwaveStatsView({
                 <GridSkeleton rows={15} cols={8} />
               ) : (
                 <div className="sw-grid-card">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, padding: '8px 14px 4px', flexWrap: 'wrap' }}>
+                    <label
+                      className="settlement-recent-visibility-toggle"
+                      style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={includeShinjang7}
+                        onChange={(event) => setIncludeShinjang7(event.target.checked)}
+                      />
+                      <span>신장분사 적용 (인센 7%)</span>
+                    </label>
+                    {includeShinjang7 && (
+                      <div className="sw-manual-cryo-mode-group" role="group" aria-label="충격파 크라이오 차감 방식" style={{ display: 'inline-flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className={`sw-manual-cryo-mode-button${isCryoAdjusted ? ' active' : ''}`}
+                          aria-pressed={isCryoAdjusted}
+                          onClick={() => setSettlementPricingMode('cryo')}
+                        >
+                          크라이오 차감
+                        </button>
+                        <button
+                          type="button"
+                          className={`sw-manual-cryo-mode-button${!isCryoAdjusted ? ' active' : ''}`}
+                          aria-pressed={!isCryoAdjusted}
+                          onClick={() => setSettlementPricingMode('standard')}
+                        >
+                          크라이오 비차감
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <div className="sw-grid-card-table">
                     <ShockwaveStatsErrorBoundary>
                       <ShockwaveDataGrid
-                        logs={visibleShockwaveLogs}
+                        logs={effectiveShockwaveLogs}
                         therapists={displayBaseTherapists}
                         monthlyTherapists={monthlyTherapists}
                         currentYear={currentYear}
                         currentMonth={currentMonth}
                         fetchLogs={fetchLogs}
                         prescriptions={gridPrescriptions}
-                        totalRecordCount={visibleShockwaveLogs.length}
+                        totalRecordCount={effectiveShockwaveLogs.length}
                         therapistCount={safeTherapists.length}
+                        title={includeShinjang7 ? `${currentYear}년 ${String(currentMonth).padStart(2, '0')}월 충격파 현황 (신장분사 7% 포함)` : undefined}
                         selectedTherapistNames={selectedTherapistNames}
                         onSelectedTherapistNamesChange={setSelectedTherapistNames}
                         readOnly
@@ -1163,24 +1311,63 @@ export default function ShockwaveStatsView({
               {showSettlementSkeleton ? (
                 <SettlementSkeleton />
               ) : (
-                <ShockwaveSettlementView
-                  logs={visibleShockwaveLogs}
-                  therapists={displayBaseTherapists}
-                  monthlyTherapists={monthlyTherapists}
-                  currentMonth={currentMonth}
-                  prescriptions={settlementPrescriptions}
-                  prescriptionPrices={settlementPrices}
-                  cryoPrescriptions={effectiveSettlementSettings.cryo_prescriptions}
-                  cryoPrices={effectiveSettlementSettings.cryo_prices}
-                  incentivePercentage={incentivePercentage}
-                  recentMonthlySummaries={recentMonthlySummaries}
-                  recentPeriodInput={recentPeriodInput}
-                  recentPeriodLabel={recentPeriodLabel}
-                  onRecentPeriodInputChange={setRecentPeriodInput}
-                  selectedTherapistNames={selectedTherapistNames}
-                  recentSummariesLoading={isRecentLogsLoading}
-                  showOnlyTherapistPrescriptions
-                />
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+                    <label
+                      className="settlement-recent-visibility-toggle"
+                      style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={includeShinjang7}
+                        onChange={(event) => setIncludeShinjang7(event.target.checked)}
+                      />
+                      <span>신장분사 적용 (인센 7%)</span>
+                    </label>
+                    {includeShinjang7 && (
+                      <div className="sw-manual-cryo-mode-group" role="group" aria-label="충격파 크라이오 차감 방식" style={{ display: 'inline-flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className={`sw-manual-cryo-mode-button${isCryoAdjusted ? ' active' : ''}`}
+                          aria-pressed={isCryoAdjusted}
+                          onClick={() => setSettlementPricingMode('cryo')}
+                        >
+                          크라이오 차감
+                        </button>
+                        <button
+                          type="button"
+                          className={`sw-manual-cryo-mode-button${!isCryoAdjusted ? ' active' : ''}`}
+                          aria-pressed={!isCryoAdjusted}
+                          onClick={() => setSettlementPricingMode('standard')}
+                        >
+                          크라이오 비차감
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <ShockwaveSettlementView
+                    logs={effectiveShockwaveLogs}
+                    therapists={displayBaseTherapists}
+                    monthlyTherapists={monthlyTherapists}
+                    currentMonth={currentMonth}
+                    prescriptions={effectiveSettlementPrescriptions}
+                    prescriptionPrices={effectiveSettlementPrices}
+                    cryoPrescriptions={effectiveSettlementSettings.cryo_prescriptions}
+                    cryoPrices={effectiveSettlementSettings.cryo_prices}
+                    extraCryoPrescriptions={includeShinjang7 ? effectiveShinjangSettings.cryo_prescriptions : []}
+                    extraCryoPrices={includeShinjang7 ? effectiveShinjangSettings.cryo_prices : {}}
+                    pricingMode={settlementPricingMode}
+                    onPricingModeChange={setSettlementPricingMode}
+                    incentivePercentage={incentivePercentage}
+                    recentMonthlySummaries={recentMonthlySummaries}
+                    recentPeriodInput={recentPeriodInput}
+                    recentPeriodLabel={recentPeriodLabel}
+                    onRecentPeriodInputChange={setRecentPeriodInput}
+                    selectedTherapistNames={selectedTherapistNames}
+                    recentSummariesLoading={isRecentLogsLoading}
+                    showOnlyTherapistPrescriptions
+                  />
+                </>
               )}
             </div>
           )}
@@ -1190,10 +1377,43 @@ export default function ShockwaveStatsView({
               className="sw-stats-body sw-stats-body--settlement fade-transition-wrapper"
               hidden={activeSection !== 'new-patients'}
             >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+                <label
+                  className="settlement-recent-visibility-toggle"
+                  style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={includeShinjang7}
+                    onChange={(event) => setIncludeShinjang7(event.target.checked)}
+                  />
+                  <span>신장분사 적용 (인센 7%)</span>
+                </label>
+                {includeShinjang7 && (
+                  <div className="sw-manual-cryo-mode-group" role="group" aria-label="충격파 크라이오 차감 방식" style={{ display: 'inline-flex', gap: 4 }}>
+                    <button
+                      type="button"
+                      className={`sw-manual-cryo-mode-button${isCryoAdjusted ? ' active' : ''}`}
+                      aria-pressed={isCryoAdjusted}
+                      onClick={() => setSettlementPricingMode('cryo')}
+                    >
+                      크라이오 차감
+                    </button>
+                    <button
+                      type="button"
+                      className={`sw-manual-cryo-mode-button${!isCryoAdjusted ? ' active' : ''}`}
+                      aria-pressed={!isCryoAdjusted}
+                      onClick={() => setSettlementPricingMode('standard')}
+                    >
+                      크라이오 비차감
+                    </button>
+                  </div>
+                )}
+              </div>
               <ShockwaveNewPatientsView
                 visitCountDisplay={visitCountDisplay.latestByRow}
                 visitCountStatus={visitCountDisplay}
-                logs={visibleShockwaveLogs}
+                logs={effectiveShockwaveLogs}
                 therapists={displayBaseTherapists}
                 monthlyTherapists={monthlyTherapists}
                 currentMonth={currentMonth}
