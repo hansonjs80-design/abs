@@ -44,19 +44,12 @@ export default function ManualTherapySixMonthIonTreatment({
     setDrafts(nextDrafts);
   }, [rows, settings]);
 
-  const updateDraft = (row, field, rawValue) => {
-    const nextEntry = field === 'count'
-      ? (() => {
-          const count = digitsOnly(rawValue);
-          return {
-            count,
-            amount: calculateIonTreatmentAmount(count),
-          };
-        })()
-      : {
-          ...(draftsRef.current[row.key] || { count: '', amount: '' }),
-          amount: formatAmount(rawValue),
-        };
+  const updateCountDraft = (row, rawValue) => {
+    const count = digitsOnly(rawValue);
+    const nextEntry = {
+      count,
+      amount: calculateIonTreatmentAmount(count),
+    };
     const nextDrafts = {
       ...draftsRef.current,
       [row.key]: nextEntry,
@@ -119,7 +112,7 @@ export default function ManualTherapySixMonthIonTreatment({
                         aria-label={`${row.year}년 ${row.month}월 이온치료 건수`}
                         inputMode="numeric"
                         value={value.count}
-                        onChange={(event) => updateDraft(row, 'count', event.target.value)}
+                        onChange={(event) => updateCountDraft(row, event.target.value)}
                         onBlur={() => saveRow(row)}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter') event.currentTarget.blur();
@@ -130,20 +123,13 @@ export default function ManualTherapySixMonthIonTreatment({
                     </label>
                   </td>
                   <td>
-                    <label className="sw-six-month-ion-input-wrap sw-six-month-ion-input-wrap--amount">
-                      <input
-                        aria-label={`${row.year}년 ${row.month}월 이온치료 총액`}
-                        inputMode="numeric"
-                        value={formatAmount(value.amount)}
-                        onChange={(event) => updateDraft(row, 'amount', event.target.value)}
-                        onBlur={() => saveRow(row)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') event.currentTarget.blur();
-                        }}
-                      />
-                      <span className="sw-ion-print-value">{formatAmount(value.amount) || "—"}</span>
-                      <span>원</span>
-                    </label>
+                    <span
+                      className="sw-six-month-ion-input-wrap sw-six-month-ion-input-wrap--amount"
+                      aria-label={`${row.year}년 ${row.month}월 이온치료 총액`}
+                      style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700, paddingRight: 4 }}
+                    >
+                      <span>{value.amount ? `${formatAmount(value.amount)}원` : '0원'}</span>
+                    </span>
                   </td>
                 </tr>
               );
