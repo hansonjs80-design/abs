@@ -1245,7 +1245,7 @@ export default function ShockwaveStatsView({
                 <GridSkeleton rows={15} cols={8} />
               ) : (
                 <div className="sw-grid-card">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, padding: '8px 14px 4px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 10, padding: '8px 14px 4px', flexWrap: 'wrap' }}>
                     <label
                       className="settlement-recent-visibility-toggle"
                       style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
@@ -1311,8 +1311,82 @@ export default function ShockwaveStatsView({
               {showSettlementSkeleton ? (
                 <SettlementSkeleton />
               ) : (
-                <>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+                <ShockwaveSettlementView
+                  logs={effectiveShockwaveLogs}
+                  therapists={displayBaseTherapists}
+                  monthlyTherapists={monthlyTherapists}
+                  currentMonth={currentMonth}
+                  prescriptions={effectiveSettlementPrescriptions}
+                  prescriptionPrices={effectiveSettlementPrices}
+                  cryoPrescriptions={effectiveSettlementSettings.cryo_prescriptions}
+                  cryoPrices={effectiveSettlementSettings.cryo_prices}
+                  extraCryoPrescriptions={includeShinjang7 ? effectiveShinjangSettings.cryo_prescriptions : []}
+                  extraCryoPrices={includeShinjang7 ? effectiveShinjangSettings.cryo_prices : {}}
+                  pricingMode={settlementPricingMode}
+                  onPricingModeChange={setSettlementPricingMode}
+                  headerControls={(
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <label
+                        className="settlement-recent-visibility-toggle"
+                        style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={includeShinjang7}
+                          onChange={(event) => setIncludeShinjang7(event.target.checked)}
+                        />
+                        <span>신장분사 적용 (인센 7%)</span>
+                      </label>
+                      {includeShinjang7 && (
+                        <div className="sw-manual-cryo-mode-group" role="group" aria-label="충격파 크라이오 차감 방식" style={{ display: 'inline-flex', gap: 4 }}>
+                          <button
+                            type="button"
+                            className={`sw-manual-cryo-mode-button${isCryoAdjusted ? ' active' : ''}`}
+                            aria-pressed={isCryoAdjusted}
+                            onClick={() => setSettlementPricingMode('cryo')}
+                          >
+                            크라이오 차감
+                          </button>
+                          <button
+                            type="button"
+                            className={`sw-manual-cryo-mode-button${!isCryoAdjusted ? ' active' : ''}`}
+                            aria-pressed={!isCryoAdjusted}
+                            onClick={() => setSettlementPricingMode('standard')}
+                          >
+                            크라이오 비차감
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  incentivePercentage={incentivePercentage}
+                  recentMonthlySummaries={recentMonthlySummaries}
+                  recentPeriodInput={recentPeriodInput}
+                  recentPeriodLabel={recentPeriodLabel}
+                  onRecentPeriodInputChange={setRecentPeriodInput}
+                  selectedTherapistNames={selectedTherapistNames}
+                  recentSummariesLoading={isRecentLogsLoading}
+                  showOnlyTherapistPrescriptions
+                />
+              )}
+            </div>
+          )}
+
+          {keepNewPatientsMounted && (
+            <div
+              className="sw-stats-body sw-stats-body--settlement fade-transition-wrapper"
+              hidden={activeSection !== 'new-patients'}
+            >
+              <ShockwaveNewPatientsView
+                visitCountDisplay={visitCountDisplay.latestByRow}
+                visitCountStatus={visitCountDisplay}
+                logs={effectiveShockwaveLogs}
+                therapists={displayBaseTherapists}
+                monthlyTherapists={monthlyTherapists}
+                currentMonth={currentMonth}
+                selectedTherapistNames={selectedTherapistNames}
+                headerControls={(
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <label
                       className="settlement-recent-visibility-toggle"
                       style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
@@ -1345,79 +1419,7 @@ export default function ShockwaveStatsView({
                       </div>
                     )}
                   </div>
-                  <ShockwaveSettlementView
-                    logs={effectiveShockwaveLogs}
-                    therapists={displayBaseTherapists}
-                    monthlyTherapists={monthlyTherapists}
-                    currentMonth={currentMonth}
-                    prescriptions={effectiveSettlementPrescriptions}
-                    prescriptionPrices={effectiveSettlementPrices}
-                    cryoPrescriptions={effectiveSettlementSettings.cryo_prescriptions}
-                    cryoPrices={effectiveSettlementSettings.cryo_prices}
-                    extraCryoPrescriptions={includeShinjang7 ? effectiveShinjangSettings.cryo_prescriptions : []}
-                    extraCryoPrices={includeShinjang7 ? effectiveShinjangSettings.cryo_prices : {}}
-                    pricingMode={settlementPricingMode}
-                    onPricingModeChange={setSettlementPricingMode}
-                    incentivePercentage={incentivePercentage}
-                    recentMonthlySummaries={recentMonthlySummaries}
-                    recentPeriodInput={recentPeriodInput}
-                    recentPeriodLabel={recentPeriodLabel}
-                    onRecentPeriodInputChange={setRecentPeriodInput}
-                    selectedTherapistNames={selectedTherapistNames}
-                    recentSummariesLoading={isRecentLogsLoading}
-                    showOnlyTherapistPrescriptions
-                  />
-                </>
-              )}
-            </div>
-          )}
-
-          {keepNewPatientsMounted && (
-            <div
-              className="sw-stats-body sw-stats-body--settlement fade-transition-wrapper"
-              hidden={activeSection !== 'new-patients'}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-                <label
-                  className="settlement-recent-visibility-toggle"
-                  style={{ margin: 0, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={includeShinjang7}
-                    onChange={(event) => setIncludeShinjang7(event.target.checked)}
-                  />
-                  <span>신장분사 적용 (인센 7%)</span>
-                </label>
-                {includeShinjang7 && (
-                  <div className="sw-manual-cryo-mode-group" role="group" aria-label="충격파 크라이오 차감 방식" style={{ display: 'inline-flex', gap: 4 }}>
-                    <button
-                      type="button"
-                      className={`sw-manual-cryo-mode-button${isCryoAdjusted ? ' active' : ''}`}
-                      aria-pressed={isCryoAdjusted}
-                      onClick={() => setSettlementPricingMode('cryo')}
-                    >
-                      크라이오 차감
-                    </button>
-                    <button
-                      type="button"
-                      className={`sw-manual-cryo-mode-button${!isCryoAdjusted ? ' active' : ''}`}
-                      aria-pressed={!isCryoAdjusted}
-                      onClick={() => setSettlementPricingMode('standard')}
-                    >
-                      크라이오 비차감
-                    </button>
-                  </div>
                 )}
-              </div>
-              <ShockwaveNewPatientsView
-                visitCountDisplay={visitCountDisplay.latestByRow}
-                visitCountStatus={visitCountDisplay}
-                logs={effectiveShockwaveLogs}
-                therapists={displayBaseTherapists}
-                monthlyTherapists={monthlyTherapists}
-                currentMonth={currentMonth}
-                selectedTherapistNames={selectedTherapistNames}
               />
             </div>
           )}

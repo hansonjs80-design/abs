@@ -16,6 +16,7 @@ export default function ShockwaveNewPatientsView({
   title,
   monthlyTherapists,
   selectedTherapistNames,
+  headerControls = null,
 }) {
   const [selectedPatientCellKey, setSelectedPatientCellKey] = useState(null);
   const tableRef = useRef(null);
@@ -77,7 +78,10 @@ export default function ShockwaveNewPatientsView({
     <div className="sw-settlement-stack sw-new-patient-stack">
       <div className="sw-settlement-card sw-new-patient-card">
         <div className="sw-settlement-header">
-          <h2>{title || `${currentMonth}월 충격파 신규환자`}</h2>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <h2>{title || `${currentMonth}월 충격파 신규환자`}</h2>
+            {headerControls}
+          </div>
           <div className="sw-settlement-meta">
             <span>총 {summary.totalCount}명</span>
             {visitCountStatus?.isLoading && <span role="status">연결 회차 확인 중…</span>}

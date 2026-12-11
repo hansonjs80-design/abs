@@ -92,6 +92,7 @@ export default function ShockwaveSettlementView({
   viewModeStorageKey = SETTLEMENT_VIEW_MODE_STORAGE_KEY,
   pricingMode: controlledPricingMode,
   onPricingModeChange,
+  headerControls = null,
 }) {
   const [recentSummariesVisible, setRecentSummariesVisible] = useState(true);
   const showRecentSummaries = allowRecentSummaries && recentSummariesVisible;
@@ -452,6 +453,7 @@ export default function ShockwaveSettlementView({
     <div data-treatment={treatmentLabel} data-view-mode={viewMode} className={`sw-settlement-stack sw-settlement-stack--shockwave ${viewMode === 'vertical' ? 'sw-settlement-stack--vertical' : ''} ${viewMode === 'horizontal2' ? 'sw-settlement-stack--horizontal2' : ''}`}>
       <div className="sw-settlement-view-mode-row">
         {allowRecentSummaries && <label className="settlement-recent-visibility-toggle"><input type="checkbox" checked={recentSummariesVisible} onChange={(event) => setRecentSummariesVisible(event.target.checked)} />{recentPeriodLabel} 결산/신환 현황 보기</label>}
+        {headerControls}
         {renderViewModeSelector('standard', `기본 ${treatmentLabel} 결산 보기 방식`)}
         <div className="sw-cryo-view-mode-group">
           <span className="sw-cryo-view-mode-label">크라이오 반영 통계</span>
