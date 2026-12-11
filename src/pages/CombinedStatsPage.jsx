@@ -1075,6 +1075,64 @@ export default function CombinedStatsPage() {
   return (
     <div className="combined-stats-page animate-fade-in">
       {isLoading && <div className="top-loading-bar" />}
+      <div className="combined-stats-workspace">
+        <aside className="combined-stats-sidebar" aria-label="전체 통계 메뉴">
+          <div className="combined-stats-nav-tabs" role="tablist" aria-label="전체 통계 탭 메뉴">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'therapist'}
+              className={`combined-stats-nav-tab combined-stats-nav-tab--therapist ${activeTab === 'therapist' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('therapist')}
+            >
+              치료사 통계
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'summary'}
+              className={`combined-stats-nav-tab combined-stats-nav-tab--summary ${activeTab === 'summary' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('summary')}
+            >
+              전체 합계
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'settlement'}
+              className={`combined-stats-nav-tab combined-stats-nav-tab--settlement ${activeTab === 'settlement' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('settlement')}
+            >
+              전체 결산
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'patient-avg'}
+              className={`combined-stats-nav-tab combined-stats-nav-tab--patient-avg ${activeTab === 'patient-avg' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('patient-avg')}
+            >
+              환자당 평균 횟수
+            </button>
+          </div>
+
+          {activeTab !== 'patient-avg' && (
+            <div className="combined-stats-sidebar-refresh">
+              <button
+                type="button"
+                className="combined-stats-refresh"
+                onClick={() => refreshData({ force: true })}
+                disabled={isLoading}
+                title="통계 데이터를 다시 불러옵니다"
+              >
+                <RefreshCw size={14} className={isLoading ? 'spin-animation' : ''} />
+                {isLoading ? '새로 고침 중...' : '새로 고침'}
+              </button>
+            </div>
+          )}
+        </aside>
+
+        <div className="combined-stats-main-panel">
       <header className="combined-stats-header">
         <div className="combined-stats-header-title">
           <h1 data-print-suffix={`(${includedTreatmentSubtitle}의 크라이오 차감 ${applyCryoDeduction ? '적용' : '비적용'} 결산 입니다.)`}>
@@ -1127,63 +1185,14 @@ export default function CombinedStatsPage() {
               )}
             </div>
           )}
-          <div className="combined-stats-header-primary">
-            <div className="combined-stats-nav-tabs" role="tablist" aria-label="전체 통계 탭 메뉴">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'therapist'}
-                className={`combined-stats-nav-tab ${activeTab === 'therapist' ? 'is-active' : ''}`}
-                onClick={() => setActiveTab('therapist')}
-              >
-                치료사 통계
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'summary'}
-                className={`combined-stats-nav-tab ${activeTab === 'summary' ? 'is-active' : ''}`}
-                onClick={() => setActiveTab('summary')}
-              >
-                전체 합계
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'settlement'}
-                className={`combined-stats-nav-tab ${activeTab === 'settlement' ? 'is-active' : ''}`}
-                onClick={() => setActiveTab('settlement')}
-              >
-                전체 결산
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'patient-avg'}
-                className={`combined-stats-nav-tab ${activeTab === 'patient-avg' ? 'is-active' : ''}`}
-                onClick={() => setActiveTab('patient-avg')}
-              >
-                환자당 평균 횟수
-              </button>
+          {activeTab !== 'patient-avg' && (
+            <div className="combined-stats-header-primary">
+              <div className="combined-cryo-mode-tabs" role="group" aria-label="크라이오 차감 방식">
+                <button type="button" className={applyCryoDeduction ? 'is-active' : ''} aria-pressed={applyCryoDeduction} onClick={() => setApplyCryoDeduction(true)}>크라이오 차감 적용</button>
+                <button type="button" className={!applyCryoDeduction ? 'is-active' : ''} aria-pressed={!applyCryoDeduction} onClick={() => setApplyCryoDeduction(false)}>크라이오 차감 비적용</button>
+              </div>
             </div>
-            {activeTab !== 'patient-avg' && (
-              <>
-                <div className="combined-cryo-mode-tabs" role="group" aria-label="크라이오 차감 방식">
-                  <button type="button" className={applyCryoDeduction ? 'is-active' : ''} aria-pressed={applyCryoDeduction} onClick={() => setApplyCryoDeduction(true)}>크라이오 차감 적용</button>
-                  <button type="button" className={!applyCryoDeduction ? 'is-active' : ''} aria-pressed={!applyCryoDeduction} onClick={() => setApplyCryoDeduction(false)}>크라이오 차감 비적용</button>
-                </div>
-                <button
-                  type="button"
-                  className="combined-stats-refresh"
-                  onClick={() => refreshData({ force: true })}
-                  disabled={isLoading}
-                >
-                  <RefreshCw size={16} className={isLoading ? 'spin-animation' : ''} />
-                  {isLoading ? '새로 고침 중...' : '새로 고침'}
-                </button>
-              </>
-            )}
-          </div>
+          )}
         </div>
       </header>
 
@@ -1636,6 +1645,8 @@ export default function CombinedStatsPage() {
           includedTreatments={includedTreatments}
         />
       )}
+        </div>
+      </div>
     </div>
   );
 }
